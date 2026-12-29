@@ -1,0 +1,228 @@
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.errors import AppError
+from app.db.models import FileObject, StorageProvider
+from app.db.session import get_db_session
+from app.modules.files.deps import require_file_scope
+from app.modules.files.schemas import FileOut, Retention
+from app.modules.files.service import resolve_file_url, store_upload
+from app.modules.files.storage.factory import build_storage
+from app.shared.envelope import envelope
+from app.shared.time import utc_now
+
+router = APIRouter(prefix="/files", tags=["files"])
+
+
+def _retention(row: FileObject) -> Retention:
+    return Retention(mode=row.retention_mode, expires_at=row.expires_at, idle_days=row.idle_days)
+
+
+def _out(row: FileObject, *, url: str | None, deduped: bool = False) -> FileOut:
+    return FileOut(
+        id=row.id,
+        application_id=row.application_id,
+        filename=row.filename,
+        content_type=row.content_type,
+        size_bytes=row.size_bytes,
+        sha256=row.sha256,
+        provider=row.provider_name,
+        visibility=row.visibility,
+        status=row.status,
+        deduped=deduped,
+        retention=_retention(row),
+        last_accessed_at=row.last_accessed_at,
+        created_at=row.created_at,
+        url=url,
+        download_url=f"{settings.api_prefix}/files/{row.id}/download",
+    )
+
+
+@router.post("", status_code=201)
+async def upload_files(
+    request: Request,
+    file: list[UploadFile] = File(...),  # noqa: B008
+    visibility: Literal["private", "public"] = Form(default="private"),
+    on_duplicate: Literal["allow", "reuse", "reject"] = Form(default="reuse"),
+    auto_switch: bool = Form(default=settings.default_auto_switch),
+    retention_mode: Literal["keep", "expires_at", "idle"] = Form(default="keep"),
+    idle_days: int | None = Form(default=None),
+    ctx=Depends(require_file_scope("files:write")),  # noqa: B008
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    _, app = ctx
+    items: list[FileOut] = []
+    for upload in file:
+        row, deduped, provider = await store_upload(
+            db,
+            app=app,
+            upload=upload,
+            visibility=visibility,
+            on_duplicate=on_duplicate,
+            auto_switch=auto_switch,
+            retention_mode=retention_mode,
+            expires_at=None,
+            idle_days=idle_days,
+        )
+        url = await resolve_file_url(provider, row.storage_key)
+        items.append(_out(row, url=url, deduped=deduped))
+    return envelope(request, [i.model_dump() for i in items], status_code=201, total=len(items))
+
+
+@router.get("")
+async def list_files(
+    request: Request,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    ctx=Depends(require_file_scope("files:read")),  # noqa: B008
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    _, app = ctx
+    res = await db.execute(
+        select(FileObject)
+        .where(FileObject.application_id == app.id, FileObject.status == "active")
+        .order_by(FileObject.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    rows = list(res.scalars().all())
+    items = []
+    for row in rows:
+        provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
+        items.append(_out(row, url=await resolve_file_url(provider, row.storage_key)).model_dump())
+    return envelope(request, items, total=len(items), skip=skip, limit=limit)
+
+
+@router.get("/{file_id}")
+async def get_file(
+    file_id: str,
+    request: Request,
+    ctx=Depends(require_file_scope("files:read")),  # noqa: B008
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    _, app = ctx
+    row = await db.get(FileObject, file_id)
+    if not row or row.application_id != app.id or row.status != "active":
+        raise AppError("FILE_NOT_FOUND")
+    provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
+    resp = envelope(
+        request, _out(row, url=await resolve_file_url(provider, row.storage_key)).model_dump()
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@router.delete("/{file_id}", status_code=204)
+async def delete_file(
+    file_id: str,
+    request: Request,
+    ctx=Depends(require_file_scope("files:delete")),  # noqa: B008
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    _, app = ctx
+    row = await db.get(FileObject, file_id)
+    if not row or row.application_id != app.id or row.status != "active":
+        raise AppError("FILE_NOT_FOUND")
+    provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
+    if provider:
+        adapter = build_storage(provider)
+        try:
+            await adapter.delete(key=row.storage_key)
+        except Exception as e:
+            raise AppError("PROVIDER_UNAVAILABLE", message=f"Storage delete failed: {e}") from e
+    row.status = "deleted"
+    row.deleted_at = utc_now()
+    await db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/{file_id}/download")
+async def download_file(
+    file_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+    authorization: str | None = Header(default=None),  # noqa: B008
+):
+    row = await db.get(FileObject, file_id)
+    if not row or row.status != "active":
+        raise AppError("FILE_NOT_FOUND")
+    # public files can be downloaded without auth; private require read scope
+    if row.visibility != "public":
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise AppError("UNAUTHORIZED")
+        token = authorization.split(" ", 1)[1].strip()
+        from app.modules.applications.service import authenticate_api_key, require_scope
+
+        key, app = await authenticate_api_key(db, token)
+        require_scope(key, "files:read")
+        if row.application_id != app.id:
+            raise AppError("FILE_NOT_FOUND")
+    provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
+    if not provider:
+        raise AppError("PROVIDER_NOT_FOUND")
+    adapter = build_storage(provider)
+
+    # range support (single range)
+    start = 0
+    end = row.size_bytes - 1
+    status_code = 200
+    range_header = request.headers.get("range")
+    if range_header and range_header.startswith("bytes="):
+        try:
+            spec = range_header[6:]
+            a, b = spec.split("-", 1)
+            if a == "":
+                suffix = int(b)
+                start = max(row.size_bytes - suffix, 0)
+            else:
+                start = int(a)
+                if b:
+                    end = int(b)
+            end = min(end, row.size_bytes - 1)
+            if start >= row.size_bytes:
+                return Response(
+                    status_code=416, headers={"Content-Range": f"bytes */{row.size_bytes}"}
+                )
+            status_code = 206
+        except Exception:
+            start, end, status_code = 0, row.size_bytes - 1, 200
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": f'attachment; filename="{row.filename.replace('"', "")}"',
+        "ETag": f'"{row.sha256}"',
+        "X-Content-Type-Options": "nosniff",
+    }
+    if status_code == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{row.size_bytes}"
+        headers["Content-Length"] = str(end - start + 1)
+    else:
+        headers["Content-Length"] = str(row.size_bytes)
+    if row.visibility == "public":
+        headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    else:
+        headers["Cache-Control"] = "private, max-age=3600"
+        headers["Vary"] = "Authorization"
+
+    # conditional GET
+    inm = request.headers.get("if-none-match")
+    if inm and inm.strip() == headers["ETag"]:
+        notmod = Response(
+            status_code=304, headers={k: v for k, v in headers.items() if k != "Content-Length"}
+        )
+        return notmod
+
+    body = adapter.download(key=row.storage_key, start=start, end=end)
+    row.last_accessed_at = utc_now()
+    await db.commit()
+    return StreamingResponse(
+        body,
+        status_code=status_code,
+        media_type=row.content_type or "application/octet-stream",
+        headers=headers,
+    )
