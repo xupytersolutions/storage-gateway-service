@@ -5,7 +5,7 @@ from datetime import timedelta
 from typing import BinaryIO
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -36,13 +36,23 @@ def sha256_of(source: BinaryIO) -> str:
     return h.hexdigest()
 
 
-async def resolve_file_url(provider: StorageProvider | None, key: str) -> str | None:
-    if settings.cdn_base_url:
-        return f"{settings.cdn_base_url.rstrip('/')}/{key}"
+async def resolve_file_url(
+    provider: StorageProvider | None,
+    *,
+    file_id: str,
+    storage_key: str,
+    visibility: str,
+) -> str | None:
+    if visibility == VISIBILITY_PUBLIC:
+        if settings.cdn_base_url:
+            return f"{settings.cdn_base_url.rstrip('/')}/{storage_key}"
+        return f"{settings.api_prefix}/files/{file_id}/download"
     if not provider:
         return None
     adapter = build_storage(provider)
-    return await adapter.get_url(key=key, expires_in_seconds=settings.signed_url_ttl_seconds)
+    return await adapter.get_url(
+        key=storage_key, expires_in_seconds=settings.signed_url_ttl_seconds
+    )
 
 
 def _validate_retention(
@@ -78,6 +88,12 @@ async def _find_existing(db: AsyncSession, *, app_id: str, digest: str) -> FileO
     )
 
 
+def _dedupe_lock_key(app_id: str, digest: str) -> int:
+    # stable 63-bit advisory lock key from app+digest
+    raw = hashlib.sha256(f"{app_id}:{digest}".encode()).digest()
+    return int.from_bytes(raw[:8], "big") & ((1 << 63) - 1)
+
+
 async def store_upload(
     db: AsyncSession,
     *,
@@ -101,6 +117,10 @@ async def store_upload(
         )
 
     digest = sha256_of(data)
+    if on_duplicate in {DEDUP_REUSE, DEDUP_REJECT}:
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(:k)"), {"k": _dedupe_lock_key(app.id, digest)}
+        )
     existing = await _find_existing(db, app_id=app.id, digest=digest)
     if existing and on_duplicate in {DEDUP_REUSE, DEDUP_REJECT}:
         if on_duplicate == DEDUP_REJECT:

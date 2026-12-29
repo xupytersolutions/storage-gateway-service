@@ -1,0 +1,10 @@
+meta {
+  name: Admin Overview
+  type: http
+}
+
+get {
+  url: {{baseUrl}}{{apiPrefix}}/admin/overview?skip=0&limit=50
+  body: none
+  auth: none
+}

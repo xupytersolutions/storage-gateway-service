@@ -1,0 +1,14 @@
+meta {
+  name: Delete File
+  type: http
+}
+
+delete {
+  url: {{baseUrl}}{{apiPrefix}}/files/{{fileId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiKey}}
+}

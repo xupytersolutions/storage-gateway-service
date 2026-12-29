@@ -2,7 +2,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -86,7 +86,9 @@ async def upload_files(
             expires_at=None,
             idle_days=idle_days,
         )
-        url = await resolve_file_url(provider, row.storage_key)
+        url = await resolve_file_url(
+            provider, file_id=row.id, storage_key=row.storage_key, visibility=row.visibility
+        )
         items.append(_out(row, url=url, deduped=deduped).model_dump())
     return envelope(request, items, status_code=201, total=len(items))
 
@@ -100,6 +102,12 @@ async def list_files(
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
+    total_res = await db.execute(
+        select(func.count())
+        .select_from(FileObject)
+        .where(FileObject.application_id == app.id, FileObject.status == STATUS_ACTIVE)
+    )
+    total = int(total_res.scalar_one() or 0)
     res = await db.execute(
         select(FileObject)
         .where(FileObject.application_id == app.id, FileObject.status == STATUS_ACTIVE)
@@ -111,8 +119,18 @@ async def list_files(
     items: list[dict[str, object]] = []
     for row in rows:
         provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
-        items.append(_out(row, url=await resolve_file_url(provider, row.storage_key)).model_dump())
-    return envelope(request, items, total=len(items), skip=skip, limit=limit)
+        items.append(
+            _out(
+                row,
+                url=await resolve_file_url(
+                    provider,
+                    file_id=row.id,
+                    storage_key=row.storage_key,
+                    visibility=row.visibility,
+                ),
+            ).model_dump()
+        )
+    return envelope(request, items, total=total, skip=skip, limit=limit)
 
 
 @router.get("/{file_id}")
@@ -128,7 +146,13 @@ async def get_file(
         raise AppError("FILE_NOT_FOUND")
     provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
     resp = envelope(
-        request, _out(row, url=await resolve_file_url(provider, row.storage_key)).model_dump()
+        request,
+        _out(
+            row,
+            url=await resolve_file_url(
+                provider, file_id=row.id, storage_key=row.storage_key, visibility=row.visibility
+            ),
+        ).model_dump(),
     )
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -235,8 +259,14 @@ async def download_file(
         return notmod
 
     body = adapter.download(key=row.storage_key, start=start, end=end)
-    row.last_accessed_at = utc_now()
-    await db.commit()
+    now = utc_now()
+    should_touch = (
+        row.last_accessed_at is None
+        or (now - row.last_accessed_at).total_seconds() >= settings.last_access_touch_seconds
+    )
+    if should_touch:
+        row.last_accessed_at = now
+        await db.commit()
     return StreamingResponse(
         body,
         status_code=status_code,

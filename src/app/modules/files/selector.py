@@ -32,7 +32,9 @@ async def list_candidate_providers(
     stmt = select(StorageProvider).where(StorageProvider.enabled.is_(True))
     if not include_unhealthy:
         stmt = stmt.where(StorageProvider.health_status != "unhealthy")
-    res = await db.execute(stmt.order_by(StorageProvider.priority.asc(), StorageProvider.created_at.asc()))
+    res = await db.execute(
+        stmt.order_by(StorageProvider.priority.asc(), StorageProvider.created_at.asc())
+    )
     return list(res.scalars().all())
 
 
@@ -41,7 +43,9 @@ async def select_provider(
 ) -> StorageProvider:
     excluded = exclude_ids or set()
     providers = await list_candidate_providers(db, include_unhealthy=False)
-    any_enabled = await db.scalar(select(func.count()).select_from(StorageProvider).where(StorageProvider.enabled.is_(True)))
+    any_enabled = await db.scalar(
+        select(func.count()).select_from(StorageProvider).where(StorageProvider.enabled.is_(True))
+    )
     if not any_enabled:
         raise AppError("PROVIDER_NOT_CONFIGURED")
 
