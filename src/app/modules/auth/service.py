@@ -4,6 +4,7 @@ from fastapi import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.constants import CSRF_COOKIE_NAME, CSRF_HEADER, SESSION_COOKIE_NAME
 from app.core.errors import AppError
 from app.core.security import hash_password, hash_token, new_token, verify_password
 from app.db.models import Admin, AdminSession
@@ -15,10 +16,6 @@ from app.modules.auth.repository import (
 )
 from app.shared.ids import new_id
 from app.shared.time import utc_now
-
-SESSION_COOKIE = "sg_admin_session"
-CSRF_COOKIE = "sg_admin_csrf"
-CSRF_HEADER = "X-CSRF-Token"
 
 
 def _cookie_kwargs(*, max_age: int) -> dict[str, object]:
@@ -70,10 +67,10 @@ async def login(db: AsyncSession, response: Response, *, email: str, password: s
     db.add(session)
     await db.commit()
     response.set_cookie(
-        SESSION_COOKIE, token, **_cookie_kwargs(max_age=settings.admin_session_ttl_seconds)
+        SESSION_COOKIE_NAME, token, **_cookie_kwargs(max_age=settings.admin_session_ttl_seconds)
     )
     response.set_cookie(
-        CSRF_COOKIE,
+        CSRF_COOKIE_NAME,
         csrf,
         httponly=False,
         secure=settings.admin_cookie_secure,
@@ -85,18 +82,18 @@ async def login(db: AsyncSession, response: Response, *, email: str, password: s
 
 
 async def logout(db: AsyncSession, request: Request, response: Response) -> None:
-    token = request.cookies.get(SESSION_COOKIE)
+    token = request.cookies.get(SESSION_COOKIE_NAME)
     if token:
         session = await get_session_by_hash(db, hash_token(token))
         if session and session.revoked_at is None:
             session.revoked_at = utc_now()
             await db.commit()
-    response.delete_cookie(SESSION_COOKIE, path="/")
-    response.delete_cookie(CSRF_COOKIE, path="/")
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
 
 
 async def current_admin(db: AsyncSession, request: Request) -> Admin:
-    token = request.cookies.get(SESSION_COOKIE)
+    token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         raise AppError("UNAUTHORIZED")
     session = await get_session_by_hash(db, hash_token(token))
@@ -104,7 +101,7 @@ async def current_admin(db: AsyncSession, request: Request) -> Admin:
         raise AppError("UNAUTHORIZED")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         header = request.headers.get(CSRF_HEADER)
-        cookie = request.cookies.get(CSRF_COOKIE)
+        cookie = request.cookies.get(CSRF_COOKIE_NAME)
         if not header or not cookie or header != cookie or header != session.csrf_token:
             raise AppError("CSRF_INVALID")
     admin = await get_admin(db, session.admin_id)

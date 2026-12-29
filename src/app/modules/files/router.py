@@ -6,6 +6,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.constants import (
+    DEDUP_REUSE,
+    FILE_SCOPE_DELETE,
+    FILE_SCOPE_READ,
+    FILE_SCOPE_WRITE,
+    RETENTION_KEEP,
+    STATUS_ACTIVE,
+    STATUS_DELETED,
+    VISIBILITY_PRIVATE,
+    VISIBILITY_PUBLIC,
+)
 from app.core.errors import AppError
 from app.db.models import FileObject, StorageProvider
 from app.db.session import get_db_session
@@ -47,12 +58,12 @@ def _out(row: FileObject, *, url: str | None, deduped: bool = False) -> FileOut:
 async def upload_files(
     request: Request,
     file: list[UploadFile] = File(...),  # noqa: B008
-    visibility: Literal["private", "public"] = Form(default="private"),
-    on_duplicate: Literal["allow", "reuse", "reject"] = Form(default="reuse"),
+    visibility: Literal["private", "public"] = Form(default=VISIBILITY_PRIVATE),
+    on_duplicate: Literal["allow", "reuse", "reject"] = Form(default=DEDUP_REUSE),
     auto_switch: bool = Form(default=settings.default_auto_switch),
-    retention_mode: Literal["keep", "expires_at", "idle"] = Form(default="keep"),
+    retention_mode: Literal["keep", "expires_at", "idle"] = Form(default=RETENTION_KEEP),
     idle_days: int | None = Form(default=None),
-    ctx=Depends(require_file_scope("files:write")),  # noqa: B008
+    ctx=Depends(require_file_scope(FILE_SCOPE_WRITE)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
@@ -79,13 +90,13 @@ async def list_files(
     request: Request,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
-    ctx=Depends(require_file_scope("files:read")),  # noqa: B008
+    ctx=Depends(require_file_scope(FILE_SCOPE_READ)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
     res = await db.execute(
         select(FileObject)
-        .where(FileObject.application_id == app.id, FileObject.status == "active")
+        .where(FileObject.application_id == app.id, FileObject.status == STATUS_ACTIVE)
         .order_by(FileObject.created_at.desc())
         .offset(skip)
         .limit(limit)
@@ -102,12 +113,12 @@ async def list_files(
 async def get_file(
     file_id: str,
     request: Request,
-    ctx=Depends(require_file_scope("files:read")),  # noqa: B008
+    ctx=Depends(require_file_scope(FILE_SCOPE_READ)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
     row = await db.get(FileObject, file_id)
-    if not row or row.application_id != app.id or row.status != "active":
+    if not row or row.application_id != app.id or row.status != STATUS_ACTIVE:
         raise AppError("FILE_NOT_FOUND")
     provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
     resp = envelope(
@@ -121,12 +132,12 @@ async def get_file(
 async def delete_file(
     file_id: str,
     request: Request,
-    ctx=Depends(require_file_scope("files:delete")),  # noqa: B008
+    ctx=Depends(require_file_scope(FILE_SCOPE_DELETE)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
     row = await db.get(FileObject, file_id)
-    if not row or row.application_id != app.id or row.status != "active":
+    if not row or row.application_id != app.id or row.status != STATUS_ACTIVE:
         raise AppError("FILE_NOT_FOUND")
     provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
     if provider:
@@ -135,7 +146,7 @@ async def delete_file(
             await adapter.delete(key=row.storage_key)
         except Exception as e:
             raise AppError("PROVIDER_UNAVAILABLE", message=f"Storage delete failed: {e}") from e
-    row.status = "deleted"
+    row.status = STATUS_DELETED
     row.deleted_at = utc_now()
     await db.commit()
     return Response(status_code=204)
@@ -149,17 +160,17 @@ async def download_file(
     authorization: str | None = Header(default=None),  # noqa: B008
 ):
     row = await db.get(FileObject, file_id)
-    if not row or row.status != "active":
+    if not row or row.status != STATUS_ACTIVE:
         raise AppError("FILE_NOT_FOUND")
     # public files can be downloaded without auth; private require read scope
-    if row.visibility != "public":
+    if row.visibility != VISIBILITY_PUBLIC:
         if not authorization or not authorization.lower().startswith("bearer "):
             raise AppError("UNAUTHORIZED")
         token = authorization.split(" ", 1)[1].strip()
         from app.modules.applications.service import authenticate_api_key, require_scope
 
         key, app = await authenticate_api_key(db, token)
-        require_scope(key, "files:read")
+        require_scope(key, FILE_SCOPE_READ)
         if row.application_id != app.id:
             raise AppError("FILE_NOT_FOUND")
     provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
@@ -203,7 +214,7 @@ async def download_file(
         headers["Content-Length"] = str(end - start + 1)
     else:
         headers["Content-Length"] = str(row.size_bytes)
-    if row.visibility == "public":
+    if row.visibility == VISIBILITY_PUBLIC:
         headers["Cache-Control"] = "public, max-age=31536000, immutable"
     else:
         headers["Cache-Control"] = "private, max-age=3600"

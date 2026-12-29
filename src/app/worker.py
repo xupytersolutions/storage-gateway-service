@@ -3,6 +3,7 @@ import asyncio
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.core.constants import RETENTION_IDLE, STATUS_ACTIVE, STATUS_EXPIRED
 from app.core.logging import configure_logging, logger
 from app.db.models import FileObject, StorageProvider
 from app.db.session import SessionLocal
@@ -15,7 +16,7 @@ async def cleanup_once() -> int:
     async with SessionLocal() as db:
         res = await db.execute(
             select(FileObject)
-            .where(FileObject.status == "active")
+            .where(FileObject.status == STATUS_ACTIVE)
             .where((FileObject.expires_at.is_not(None)) & (FileObject.expires_at <= now))
             .limit(settings.cleanup_batch_size)
         )
@@ -23,7 +24,7 @@ async def cleanup_once() -> int:
         # idle expiry
         res2 = await db.execute(
             select(FileObject)
-            .where(FileObject.status == "active", FileObject.retention_mode == "idle")
+            .where(FileObject.status == STATUS_ACTIVE, FileObject.retention_mode == RETENTION_IDLE)
             .limit(settings.cleanup_batch_size)
         )
         for row in res2.scalars().all():
@@ -46,7 +47,7 @@ async def cleanup_once() -> int:
                 except Exception:
                     logger.exception("cleanup delete failed file_id=%s", row.id)
                     continue
-            row.status = "expired"
+            row.status = STATUS_EXPIRED
             row.deleted_at = now
             count += 1
         if count:

@@ -6,12 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.errors import AppError
 from app.db.models import StorageProvider
+from app.modules.providers.schemas import ProviderCreate, ProviderUpdate
 from app.shared.ids import new_id
 from app.shared.time import utc_now
-
-
-def _dump(provider: StorageProvider) -> StorageProvider:
-    return provider
 
 
 async def list_providers(db: AsyncSession) -> list[StorageProvider]:
@@ -30,16 +27,17 @@ async def get_provider(db: AsyncSession, provider_id: str) -> StorageProvider:
     return p
 
 
-async def create_provider(db: AsyncSession, payload) -> StorageProvider:
+
+async def create_provider(db: AsyncSession, payload: ProviderCreate) -> StorageProvider:
     exists = await db.scalar(
-        select(StorageProvider.id).where(StorageProvider.name == payload.name.strip())
+        select(StorageProvider.id).where(StorageProvider.name == (payload.name or "").strip())
     )
     if exists:
         raise AppError("PROVIDER_NAME_CONFLICT")
     now = utc_now()
     p = StorageProvider(
         id=new_id(),
-        name=payload.name.strip(),
+        name=(payload.name or "").strip(),
         type=payload.type,
         enabled=payload.enabled,
         priority=payload.priority,
@@ -57,17 +55,18 @@ async def create_provider(db: AsyncSession, payload) -> StorageProvider:
     return p
 
 
-async def update_provider(db: AsyncSession, provider_id: str, payload) -> StorageProvider:
+async def update_provider(db: AsyncSession, provider_id: str, payload: ProviderUpdate) -> StorageProvider:
     p = await get_provider(db, provider_id)
     if payload.name is not None:
+        new_name = payload.name.strip()
         exists = await db.scalar(
             select(StorageProvider.id).where(
-                StorageProvider.name == payload.name.strip(), StorageProvider.id != p.id
+                StorageProvider.name == new_name, StorageProvider.id != p.id
             )
         )
         if exists:
             raise AppError("PROVIDER_NAME_CONFLICT")
-        p.name = payload.name.strip()
+        p.name = new_name
     if payload.enabled is not None:
         p.enabled = payload.enabled
     if payload.priority is not None:
@@ -91,4 +90,9 @@ def provider_secrets(provider: StorageProvider) -> dict[str, str]:
         return {}
     raw = decrypt_secret(provider.secrets_encrypted)
     data = json.loads(raw)
-    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in data.items():
+        out[str(k)] = str(v)
+    return out

@@ -9,6 +9,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.constants import (
+    DEDUP_REJECT,
+    DEDUP_REUSE,
+    RETENTION_EXPIRES_AT,
+    RETENTION_IDLE,
+    STATUS_ACTIVE,
+    VISIBILITY_PUBLIC,
+)
 from app.core.errors import AppError
 from app.db.models import Application, FileObject, StorageProvider
 from app.modules.files.storage.factory import build_storage
@@ -28,7 +36,7 @@ def sha256_of(source: BinaryIO) -> str:
 async def provider_used_bytes(db: AsyncSession, provider_id: str) -> int:
     res = await db.execute(
         select(func.coalesce(func.sum(FileObject.size_bytes), 0)).where(
-            FileObject.provider_id == provider_id, FileObject.status == "active"
+            FileObject.provider_id == provider_id, FileObject.status == STATUS_ACTIVE
         )
     )
     return int(res.scalar_one() or 0)
@@ -94,19 +102,19 @@ async def store_upload(
         .where(
             FileObject.application_id == app.id,
             FileObject.sha256 == digest,
-            FileObject.status == "active",
+            FileObject.status == STATUS_ACTIVE,
         )
         .order_by(FileObject.created_at.desc())
     )
-    if existing and on_duplicate in {"reuse", "reject"}:
-        if on_duplicate == "reject":
+    if existing and on_duplicate in {DEDUP_REUSE, DEDUP_REJECT}:
+        if on_duplicate == DEDUP_REJECT:
             raise AppError("FILE_DUPLICATE")
         provider = (
             await db.get(StorageProvider, existing.provider_id) if existing.provider_id else None
         )
         return existing, True, provider
 
-    if visibility == "public" and not app.allow_public_files:
+    if visibility == VISIBILITY_PUBLIC and not app.allow_public_files:
         raise AppError("PUBLIC_FILES_DISABLED")
 
     errors: list[str] = []
@@ -122,9 +130,9 @@ async def store_upload(
     # compute expiry
     now = utc_now()
     exp = expires_at
-    if retention_mode == "expires_at" and exp is None:
+    if retention_mode == RETENTION_EXPIRES_AT and exp is None:
         exp = now + timedelta(days=min(30, settings.max_retention_days))
-    if retention_mode == "idle" and idle_days is None:
+    if retention_mode == RETENTION_IDLE and idle_days is None:
         idle_days = min(settings.max_idle_days, 30)
     if exp and exp > now + timedelta(days=settings.max_retention_days):
         raise AppError("VALIDATION_ERROR", message="expires_at exceeds max retention")
@@ -162,7 +170,7 @@ async def store_upload(
             size_bytes=size_bytes,
             sha256=digest,
             visibility=visibility,
-            status="active",
+            status=STATUS_ACTIVE,
             retention_mode=retention_mode,
             expires_at=exp,
             idle_days=idle_days,

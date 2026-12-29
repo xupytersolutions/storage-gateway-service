@@ -1,13 +1,12 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import FILE_SCOPES, STATUS_ACTIVE, STATUS_REVOKED
 from app.core.errors import AppError
 from app.core.security import api_key_prefix, generate_api_key, hash_token
 from app.db.models import ApiKey, Application
 from app.shared.ids import new_id
 from app.shared.time import utc_now
-
-VALID_SCOPES = {"files:read", "files:write", "files:delete"}
 
 
 def _slugify(name: str) -> str:
@@ -36,7 +35,7 @@ async def create_application(
         id=new_id(),
         name=name.strip(),
         slug=slug,
-        status="active",
+        status=STATUS_ACTIVE,
         allow_public_files=allow_public_files,
         created_by_admin_id=admin_id,
         created_at=now,
@@ -78,7 +77,7 @@ async def update_application(
 
 def _normalize_scopes(scopes: list[str]) -> list[str]:
     out = sorted({s.strip() for s in scopes if s.strip()})
-    unknown = [s for s in out if s not in VALID_SCOPES]
+    unknown = [s for s in out if s not in FILE_SCOPES]
     if unknown or not out:
         raise AppError("VALIDATION_ERROR", message=f"Invalid scopes: {unknown or 'empty'}")
     return out
@@ -88,7 +87,7 @@ async def create_api_key(
     db: AsyncSession, *, app_id: str, name: str, scopes: list[str]
 ) -> tuple[ApiKey, str]:
     app = await get_application(db, app_id)
-    if app.status != "active":
+    if app.status != STATUS_ACTIVE:
         raise AppError("APPLICATION_DISABLED")
     scopes_n = _normalize_scopes(scopes)
     generated = generate_api_key()
@@ -99,7 +98,7 @@ async def create_api_key(
         key_prefix=generated.prefix,
         key_hash=generated.key_hash,
         scopes=scopes_n,
-        status="active",
+        status=STATUS_ACTIVE,
         created_at=utc_now(),
     )
     db.add(key)
@@ -120,8 +119,8 @@ async def revoke_api_key(db: AsyncSession, *, app_id: str, key_id: str) -> ApiKe
     key = await db.get(ApiKey, key_id)
     if not key or key.application_id != app_id:
         raise AppError("API_KEY_NOT_FOUND")
-    if key.status != "revoked":
-        key.status = "revoked"
+    if key.status != STATUS_REVOKED:
+        key.status = STATUS_REVOKED
         key.revoked_at = utc_now()
         await db.commit()
         await db.refresh(key)
@@ -133,13 +132,13 @@ async def authenticate_api_key(db: AsyncSession, token: str) -> tuple[ApiKey, Ap
     if not prefix:
         raise AppError("API_KEY_INVALID")
     res = await db.execute(
-        select(ApiKey).where(ApiKey.key_prefix == prefix, ApiKey.status == "active")
+        select(ApiKey).where(ApiKey.key_prefix == prefix, ApiKey.status == STATUS_ACTIVE)
     )
     for key in res.scalars().all():
         # constant-time compare via hash compare
         if hash_token(token) == key.key_hash:
             app = await db.get(Application, key.application_id)
-            if not app or app.status != "active":
+            if not app or app.status != STATUS_ACTIVE:
                 raise AppError("APPLICATION_DISABLED")
             key.last_used_at = utc_now()
             await db.commit()

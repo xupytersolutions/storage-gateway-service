@@ -3,9 +3,13 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.core.constants import (
+    RETENTION_KEEP,
+)
+
 
 class Retention(BaseModel):
-    mode: Literal["keep", "expires_at", "idle"] = "keep"
+    mode: Literal["keep", "expires_at", "idle"] = RETENTION_KEEP
     expires_at: datetime | None = None
     idle_days: int | None = None
 

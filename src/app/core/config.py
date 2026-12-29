@@ -1,39 +1,118 @@
-from pydantic import Field
+from typing import Literal
+
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
-    app_name: str = "Storage Gateway Service"
-    app_env: str = "development"
-    host: str = "0.0.0.0"
-    port: int = 8011
-    log_level: str = "INFO"
-    api_prefix: str = "/api/v1"
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
-    database_url: str = "postgresql+asyncpg://postgres:postgres@xupyter-db:5432/storage_gateway"
-    max_page_size: int = 100
-    default_page_size: int = 20
-    bootstrap_token: str = ""
-    admin_session_ttl_seconds: int = 28800
-    admin_cookie_secure: bool = False
-    password_iterations: int = Field(default=600_000, ge=10_000)
-    api_key_prefix: str = Field(default="sgk", pattern=r"^[a-z0-9]+$")
-    ready_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
-    encryption_secret: str = Field(
-        default="dev-only-change-me-32-characters-minimum", min_length=32
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
     )
-    max_upload_size_mb: int = Field(default=100, ge=1)
-    cdn_base_url: str = ""
-    signed_url_ttl_seconds: int = Field(default=3600, ge=60)
-    default_auto_switch: bool = True
+
+    app_name: str = Field(default="Storage Gateway Service", min_length=1)
+    app_env: Literal["development", "staging", "production", "test"] = Field(default="development")
+    host: str = Field(default="0.0.0.0", min_length=1)
+    port: int = Field(default=8011, ge=1, le=65535)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO")
+    api_prefix: str = Field(default="/api/v1", min_length=1)
+
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+
+    database_url: str = Field(
+        default="postgresql+asyncpg://postgres:postgres@xupyter-db:5432/storage_gateway",
+        min_length=1,
+    )
+
+    max_page_size: int = Field(default=100, ge=1, le=500)
+    default_page_size: int = Field(default=20, ge=1)
+
+    bootstrap_token: str = Field(default="")
+    admin_session_ttl_seconds: int = Field(default=28800, ge=300)
+    admin_cookie_secure: bool = Field(default=False)
+
+    password_iterations: int = Field(default=600_000, ge=100_000)
+    api_key_prefix: str = Field(default="sgk", min_length=2, max_length=16, pattern=r"^[a-z0-9]+$")
+    ready_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+    encryption_secret: str = Field(min_length=32)
+
+    max_upload_size_mb: int = Field(default=100, ge=1, le=10_240)
+    cdn_base_url: str = Field(default="")
+    signed_url_ttl_seconds: int = Field(default=3600, ge=60, le=604_800)
+    default_auto_switch: bool = Field(default=True)
+
     max_retention_days: int = Field(default=3650, ge=1)
     max_idle_days: int = Field(default=365, ge=1)
     last_access_touch_seconds: int = Field(default=300, ge=0)
+
     cleanup_batch_size: int = Field(default=100, ge=1, le=1000)
     cleanup_interval_seconds: int = Field(default=60, ge=5)
+
     http_client_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def normalize_log_level(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.upper().strip()
+        return value
+
+    @field_validator("api_prefix")
+    @classmethod
+    def validate_api_prefix(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized.startswith("/"):
+            raise ValueError("api_prefix must start with '/'")
+        return normalized.rstrip("/") or "/"
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                return value
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        return value
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized.startswith(("postgresql+asyncpg://", "postgresql://", "sqlite+aiosqlite://")):
+            raise ValueError("database_url must be a supported SQLAlchemy DSN")
+        return normalized
+
+    @field_validator("cdn_base_url")
+    @classmethod
+    def validate_cdn_base_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if normalized and not normalized.startswith(("http://", "https://")):
+            raise ValueError("cdn_base_url must start with http:// or https://")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_pagination(self) -> "Settings":
+        if self.default_page_size > self.max_page_size:
+            raise ValueError("default_page_size must be <= max_page_size")
+        return self
+
+    @model_validator(mode="after")
+    def validate_production(self) -> "Settings":
+        if self.app_env == "production":
+            if not self.admin_cookie_secure:
+                raise ValueError("admin_cookie_secure must be true in production")
+            if self.encryption_secret == "dev-only-change-me-32-characters-minimum":
+                raise ValueError("encryption_secret must be set in production")
+            if not self.bootstrap_token:
+                # allow but not ideal; keep explicit - do not force
+                pass
+        return self
 
 
 settings = Settings()

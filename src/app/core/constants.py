@@ -1,9 +1,51 @@
 REQUEST_ID_HEADER = "X-Request-ID"
 IDEMPOTENCY_HEADER = "Idempotency-Key"
+CSRF_HEADER = "X-CSRF-Token"
+
 MAX_REQUEST_ID_LENGTH = 64
+
+SESSION_COOKIE_NAME = "sg_admin_session"
+CSRF_COOKIE_NAME = "sg_admin_csrf"
+
 HTTP_STATUS_ERROR_CODES: dict[int, str] = {
     401: "UNAUTHORIZED",
     403: "CSRF_INVALID",
     404: "NOT_FOUND",
     405: "METHOD_NOT_ALLOWED",
 }
+
+# API key scopes
+FILE_SCOPE_READ = "files:read"
+FILE_SCOPE_WRITE = "files:write"
+FILE_SCOPE_DELETE = "files:delete"
+FILE_SCOPES: set[str] = {FILE_SCOPE_READ, FILE_SCOPE_WRITE, FILE_SCOPE_DELETE}
+
+# Resource statuses
+STATUS_ACTIVE = "active"
+STATUS_DISABLED = "disabled"
+STATUS_REVOKED = "revoked"
+STATUS_DELETED = "deleted"
+STATUS_EXPIRED = "expired"
+
+# File visibility
+VISIBILITY_PRIVATE = "private"
+VISIBILITY_PUBLIC = "public"
+FILE_VISIBILITIES: set[str] = {VISIBILITY_PRIVATE, VISIBILITY_PUBLIC}
+
+# Retention
+RETENTION_KEEP = "keep"
+RETENTION_EXPIRES_AT = "expires_at"
+RETENTION_IDLE = "idle"
+RETENTION_MODES: set[str] = {RETENTION_KEEP, RETENTION_EXPIRES_AT, RETENTION_IDLE}
+
+# Dedupe behavior
+DEDUP_ALLOW = "allow"
+DEDUP_REUSE = "reuse"
+DEDUP_REJECT = "reject"
+DEDUP_MODES: set[str] = {DEDUP_ALLOW, DEDUP_REUSE, DEDUP_REJECT}
+
+# Storage provider types
+PROVIDER_FILESYSTEM = "filesystem"
+PROVIDER_S3 = "s3"
+PROVIDER_BACKBLAZE = "backblaze"
+PROVIDER_TYPES: set[str] = {PROVIDER_FILESYSTEM, PROVIDER_S3, PROVIDER_BACKBLAZE}
