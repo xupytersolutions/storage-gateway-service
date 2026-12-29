@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 import app.db.models as _models  # noqa: F401
+from app.core.config import settings
 from app.db.base import Base
 from app.db.session import get_db_session
 from app.main import app
@@ -75,11 +76,11 @@ def client() -> Iterator[TestClient]:
 @pytest.fixture
 def admin_client(client: TestClient) -> tuple[TestClient, dict[str, str]]:
     response: Response = client.post(
-        "/api/v1/admin/bootstrap",
+        f"{settings.api_prefix}/admin/bootstrap",
         json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
     )
     assert response.status_code == 201
-    session_resp: Response = client.get("/api/v1/admin/session")
+    session_resp: Response = client.get(f"{settings.api_prefix}/admin/session")
     assert session_resp.status_code == 200
     csrf = str(client.cookies.get("sg_admin_csrf", ""))
     return client, {"X-CSRF-Token": csrf}
@@ -91,7 +92,7 @@ def app_context(
 ) -> tuple[TestClient, dict[str, str], dict[str, Any], dict[str, Any]]:
     client, admin_headers = admin_client
     app_response: Response = client.post(
-        "/api/v1/admin/applications",
+        f"{settings.api_prefix}/admin/applications",
         json={"name": "Tenant App", "allow_public_files": False},
         headers=admin_headers,
     )
@@ -99,7 +100,7 @@ def app_context(
     app_body = cast(dict[str, Any], app_response.json())
     application = cast(dict[str, Any], app_body["data"])
     key_response: Response = client.post(
-        f"/api/v1/admin/applications/{application['id']}/keys",
+        f"{settings.api_prefix}/admin/applications/{application['id']}/keys",
         json={"name": "primary", "scopes": ["files:read", "files:write", "files:delete"]},
         headers=admin_headers,
     )

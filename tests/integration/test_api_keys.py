@@ -1,12 +1,14 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
+
 
 def _create_app(
     client: TestClient, admin_headers: dict[str, str], name: str = "Tenant A"
 ) -> dict[str, object]:
     r = client.post(
-        "/api/v1/admin/applications",
+        f"{settings.api_prefix}/admin/applications",
         json={"name": name, "allow_public_files": False},
         headers=admin_headers,
     )
@@ -25,7 +27,7 @@ def _create_key(
     name: str = "k1",
 ) -> dict[str, object]:
     r = client.post(
-        f"/api/v1/admin/applications/{app_id}/keys",
+        f"{settings.api_prefix}/admin/applications/{app_id}/keys",
         json={"name": name, "scopes": scopes},
         headers=admin_headers,
     )
@@ -48,22 +50,26 @@ def test_key_lifecycle_and_scope_enforcement(
     assert key["scopes"] == ["files:read"]
 
     # list masks plaintext
-    listed = client.get(f"/api/v1/admin/applications/{app_id}/keys", headers=admin_headers)
+    listed = client.get(
+        f"{settings.api_prefix}/admin/applications/{app_id}/keys", headers=admin_headers
+    )
     assert listed.status_code == 200
     item = listed.json()["data"][0]
     assert "key" not in item
     assert item["key_prefix"] == key["key_prefix"]
 
     # missing/invalid key => 401
-    noauth = client.get("/api/v1/files")
+    noauth = client.get(f"{settings.api_prefix}/files")
     assert noauth.status_code == 401
-    bad = client.get("/api/v1/files", headers={"Authorization": "Bearer sgk_dead_beef"})
+    bad = client.get(
+        f"{settings.api_prefix}/files", headers={"Authorization": "Bearer sgk_dead_beef"}
+    )
     assert bad.status_code == 401
     assert bad.json()["data"]["errors"][0]["code"] == "API_KEY_INVALID"
 
     # missing scope => 403 (has read, needs write)
     denied = client.post(
-        "/api/v1/files",
+        f"{settings.api_prefix}/files",
         headers={"Authorization": f"Bearer {key['key']}"},
         files={"file": ("hello.txt", b"hello", "text/plain")},
     )
@@ -72,25 +78,31 @@ def test_key_lifecycle_and_scope_enforcement(
 
     # rotate returns new plaintext and old key stops working
     rotated = client.post(
-        f"/api/v1/admin/applications/{app_id}/keys/{key['id']}/rotate", headers=admin_headers
+        f"{settings.api_prefix}/admin/applications/{app_id}/keys/{key['id']}/rotate",
+        headers=admin_headers,
     )
     assert rotated.status_code == 200
     rotated_key = rotated.json()["data"]
     assert rotated_key["key"] != key["key"]
-    old_use = client.get("/api/v1/files", headers={"Authorization": f"Bearer {key['key']}"})
+    old_use = client.get(
+        f"{settings.api_prefix}/files", headers={"Authorization": f"Bearer {key['key']}"}
+    )
     assert old_use.status_code == 401
-    new_use = client.get("/api/v1/files", headers={"Authorization": f"Bearer {rotated_key['key']}"})
+    new_use = client.get(
+        f"{settings.api_prefix}/files", headers={"Authorization": f"Bearer {rotated_key['key']}"}
+    )
     # 200 empty list is fine; proves auth passed
     assert new_use.status_code == 200
 
     # revoke denies
     revoked = client.post(
-        f"/api/v1/admin/applications/{app_id}/keys/{key['id']}/revoke", headers=admin_headers
+        f"{settings.api_prefix}/admin/applications/{app_id}/keys/{key['id']}/revoke",
+        headers=admin_headers,
     )
     assert revoked.status_code == 200
     assert revoked.json()["data"]["status"] == "revoked"
     after_revoke = client.get(
-        "/api/v1/files", headers={"Authorization": f"Bearer {rotated_key['key']}"}
+        f"{settings.api_prefix}/files", headers={"Authorization": f"Bearer {rotated_key['key']}"}
     )
     assert after_revoke.status_code == 401
 
@@ -116,7 +128,7 @@ def test_tenant_isolation_and_disabled_app(admin_client: tuple[TestClient, dict[
 
     tmp = tempfile.mkdtemp()
     prov = client.post(
-        "/api/v1/admin/providers",
+        f"{settings.api_prefix}/admin/providers",
         json={
             "name": "local",
             "type": "filesystem",
@@ -130,7 +142,7 @@ def test_tenant_isolation_and_disabled_app(admin_client: tuple[TestClient, dict[
     assert prov.status_code == 201
 
     up = client.post(
-        "/api/v1/files",
+        f"{settings.api_prefix}/files",
         headers={"Authorization": f"Bearer {key_a['key']}"},
         files={"file": ("a.txt", b"hello-a", "text/plain")},
     )
@@ -139,19 +151,25 @@ def test_tenant_isolation_and_disabled_app(admin_client: tuple[TestClient, dict[
 
     # other tenant cannot see/delete
     get_other = client.get(
-        f"/api/v1/files/{file_id}", headers={"Authorization": f"Bearer {key_b['key']}"}
+        f"{settings.api_prefix}/files/{file_id}",
+        headers={"Authorization": f"Bearer {key_b['key']}"},
     )
     assert get_other.status_code == 404
     del_other = client.delete(
-        f"/api/v1/files/{file_id}", headers={"Authorization": f"Bearer {key_b['key']}"}
+        f"{settings.api_prefix}/files/{file_id}",
+        headers={"Authorization": f"Bearer {key_b['key']}"},
     )
     assert del_other.status_code == 404
 
     # disable app blocks key
     dis = client.patch(
-        f"/api/v1/admin/applications/{app_a_id}", json={"status": "disabled"}, headers=admin_headers
+        f"{settings.api_prefix}/admin/applications/{app_a_id}",
+        json={"status": "disabled"},
+        headers=admin_headers,
     )
     assert dis.status_code == 200
-    denied = client.get("/api/v1/files", headers={"Authorization": f"Bearer {key_a['key']}"})
+    denied = client.get(
+        f"{settings.api_prefix}/files", headers={"Authorization": f"Bearer {key_a['key']}"}
+    )
     assert denied.status_code == 403
     assert denied.json()["data"]["errors"][0]["code"] == "APPLICATION_DISABLED"
