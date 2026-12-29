@@ -37,7 +37,7 @@ async def overview(
         .scalars()
         .all()
     )
-    by_provider = []
+    by_provider: list[dict[str, object]] = []
     for p in prov_rows:
         used = await db.scalar(
             select(func.coalesce(func.sum(FileObject.size_bytes), 0)).where(
@@ -73,7 +73,7 @@ async def overview(
         .scalars()
         .all()
     )
-    by_application = []
+    by_application: list[dict[str, object]] = []
     for a in app_rows:
         used = await db.scalar(
             select(func.coalesce(func.sum(FileObject.size_bytes), 0)).where(

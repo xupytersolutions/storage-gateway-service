@@ -1,4 +1,5 @@
 import json
+from typing import cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +26,6 @@ async def get_provider(db: AsyncSession, provider_id: str) -> StorageProvider:
     if not p:
         raise AppError("PROVIDER_NOT_FOUND")
     return p
-
 
 
 async def create_provider(db: AsyncSession, payload: ProviderCreate) -> StorageProvider:
@@ -55,7 +55,9 @@ async def create_provider(db: AsyncSession, payload: ProviderCreate) -> StorageP
     return p
 
 
-async def update_provider(db: AsyncSession, provider_id: str, payload: ProviderUpdate) -> StorageProvider:
+async def update_provider(
+    db: AsyncSession, provider_id: str, payload: ProviderUpdate
+) -> StorageProvider:
     p = await get_provider(db, provider_id)
     if payload.name is not None:
         new_name = payload.name.strip()
@@ -89,10 +91,11 @@ def provider_secrets(provider: StorageProvider) -> dict[str, str]:
     if not provider.secrets_encrypted:
         return {}
     raw = decrypt_secret(provider.secrets_encrypted)
-    data = json.loads(raw)
-    if not isinstance(data, dict):
+    data_obj: object = json.loads(raw)
+    if not isinstance(data_obj, dict):
         return {}
     out: dict[str, str] = {}
-    for k, v in data.items():
+    data_map = cast(dict[object, object], data_obj)
+    for k, v in data_map.items():
         out[str(k)] = str(v)
     return out

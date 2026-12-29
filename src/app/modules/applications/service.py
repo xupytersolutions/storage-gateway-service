@@ -127,6 +127,25 @@ async def revoke_api_key(db: AsyncSession, *, app_id: str, key_id: str) -> ApiKe
     return key
 
 
+async def rotate_api_key(db: AsyncSession, *, app_id: str, key_id: str) -> tuple[ApiKey, str]:
+    key = await db.get(ApiKey, key_id)
+    if not key or key.application_id != app_id:
+        raise AppError("API_KEY_NOT_FOUND")
+    app = await get_application(db, app_id)
+    if app.status != STATUS_ACTIVE:
+        raise AppError("APPLICATION_DISABLED")
+    if key.status != STATUS_ACTIVE:
+        raise AppError("VALIDATION_ERROR", message="Only active API keys can be rotated")
+    generated = generate_api_key()
+    key.name = key.name
+    key.key_prefix = generated.prefix
+    key.key_hash = generated.key_hash
+    key.last_used_at = None
+    await db.commit()
+    await db.refresh(key)
+    return key, generated.plaintext
+
+
 async def authenticate_api_key(db: AsyncSession, token: str) -> tuple[ApiKey, Application]:
     prefix = api_key_prefix(token)
     if not prefix:

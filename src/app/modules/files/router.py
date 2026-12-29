@@ -11,6 +11,7 @@ from app.core.constants import (
     FILE_SCOPE_DELETE,
     FILE_SCOPE_READ,
     FILE_SCOPE_WRITE,
+    RETENTION_EXPIRES_AT,
     RETENTION_KEEP,
     STATUS_ACTIVE,
     STATUS_DELETED,
@@ -18,7 +19,7 @@ from app.core.constants import (
     VISIBILITY_PUBLIC,
 )
 from app.core.errors import AppError
-from app.db.models import FileObject, StorageProvider
+from app.db.models import ApiKey, Application, FileObject, StorageProvider
 from app.db.session import get_db_session
 from app.modules.files.deps import require_file_scope
 from app.modules.files.schemas import FileOut, Retention
@@ -31,7 +32,12 @@ router = APIRouter(prefix="/files", tags=["files"])
 
 
 def _retention(row: FileObject) -> Retention:
-    return Retention(mode=row.retention_mode, expires_at=row.expires_at, idle_days=row.idle_days)
+    mode = (
+        row.retention_mode
+        if row.retention_mode in {RETENTION_KEEP, RETENTION_EXPIRES_AT, "idle"}
+        else RETENTION_KEEP
+    )
+    return Retention(mode=mode, expires_at=row.expires_at, idle_days=row.idle_days)  # type: ignore[arg-type]
 
 
 def _out(row: FileObject, *, url: str | None, deduped: bool = False) -> FileOut:
@@ -43,7 +49,7 @@ def _out(row: FileObject, *, url: str | None, deduped: bool = False) -> FileOut:
         size_bytes=row.size_bytes,
         sha256=row.sha256,
         provider=row.provider_name,
-        visibility=row.visibility,
+        visibility=row.visibility,  # type: ignore[arg-type]
         status=row.status,
         deduped=deduped,
         retention=_retention(row),
@@ -63,11 +69,11 @@ async def upload_files(
     auto_switch: bool = Form(default=settings.default_auto_switch),
     retention_mode: Literal["keep", "expires_at", "idle"] = Form(default=RETENTION_KEEP),
     idle_days: int | None = Form(default=None),
-    ctx=Depends(require_file_scope(FILE_SCOPE_WRITE)),  # noqa: B008
+    ctx: tuple[ApiKey, Application] = Depends(require_file_scope(FILE_SCOPE_WRITE)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
-    items: list[FileOut] = []
+    items: list[dict[str, object]] = []
     for upload in file:
         row, deduped, provider = await store_upload(
             db,
@@ -81,8 +87,8 @@ async def upload_files(
             idle_days=idle_days,
         )
         url = await resolve_file_url(provider, row.storage_key)
-        items.append(_out(row, url=url, deduped=deduped))
-    return envelope(request, [i.model_dump() for i in items], status_code=201, total=len(items))
+        items.append(_out(row, url=url, deduped=deduped).model_dump())
+    return envelope(request, items, status_code=201, total=len(items))
 
 
 @router.get("")
@@ -90,7 +96,7 @@ async def list_files(
     request: Request,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
-    ctx=Depends(require_file_scope(FILE_SCOPE_READ)),  # noqa: B008
+    ctx: tuple[ApiKey, Application] = Depends(require_file_scope(FILE_SCOPE_READ)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
@@ -102,7 +108,7 @@ async def list_files(
         .limit(limit)
     )
     rows = list(res.scalars().all())
-    items = []
+    items: list[dict[str, object]] = []
     for row in rows:
         provider = await db.get(StorageProvider, row.provider_id) if row.provider_id else None
         items.append(_out(row, url=await resolve_file_url(provider, row.storage_key)).model_dump())
@@ -113,7 +119,7 @@ async def list_files(
 async def get_file(
     file_id: str,
     request: Request,
-    ctx=Depends(require_file_scope(FILE_SCOPE_READ)),  # noqa: B008
+    ctx: tuple[ApiKey, Application] = Depends(require_file_scope(FILE_SCOPE_READ)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
@@ -132,7 +138,7 @@ async def get_file(
 async def delete_file(
     file_id: str,
     request: Request,
-    ctx=Depends(require_file_scope(FILE_SCOPE_DELETE)),  # noqa: B008
+    ctx: tuple[ApiKey, Application] = Depends(require_file_scope(FILE_SCOPE_DELETE)),  # noqa: B008
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     _, app = ctx
