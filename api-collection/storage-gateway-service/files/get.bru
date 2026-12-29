@@ -1,0 +1,14 @@
+meta {
+  name: Get File
+  type: http
+}
+
+get {
+  url: {{baseUrl}}{{apiPrefix}}/files/{{fileId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiKey}}
+}

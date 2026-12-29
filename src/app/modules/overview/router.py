@@ -14,9 +14,13 @@ router = APIRouter(prefix="/admin/overview", tags=["admin-overview"])
 @router.get("")
 async def overview(
     request: Request,
+    skip: int = 0,
+    limit: int = 50,
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     await current_admin(db, request)
+    skip = max(0, skip)
+    limit = min(max(1, limit), 100)
 
     total_files = await db.scalar(
         select(func.count()).select_from(FileObject).where(FileObject.status == STATUS_ACTIVE)
@@ -107,6 +111,8 @@ async def overview(
             }
         )
 
+    by_provider_total = len(by_provider)
+    by_application_total = len(by_application)
     return envelope(
         request,
         {
@@ -117,7 +123,12 @@ async def overview(
                 "active_api_keys": int(total_keys or 0),
                 "providers": int(total_providers or 0),
             },
-            "by_provider": by_provider,
-            "by_application": by_application,
+            "by_provider": by_provider[skip : skip + limit],
+            "by_application": by_application[skip : skip + limit],
+            "by_provider_total": by_provider_total,
+            "by_application_total": by_application_total,
         },
+        total=by_application_total,
+        skip=skip,
+        limit=limit,
     )
