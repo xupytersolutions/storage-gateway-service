@@ -81,7 +81,9 @@ class Settings(BaseSettings):
     @classmethod
     def validate_database_url(cls, value: str) -> str:
         normalized = value.strip()
-        if not normalized.startswith(("postgresql+asyncpg://", "postgresql://", "sqlite+aiosqlite://")):
+        if not normalized.startswith(
+            ("postgresql+asyncpg://", "postgresql://", "sqlite+aiosqlite://")
+        ):
             raise ValueError("database_url must be a supported SQLAlchemy DSN")
         return normalized
 
@@ -112,4 +114,4 @@ class Settings(BaseSettings):
         return self
 
 
-settings = Settings()
+settings = Settings()  # type: ignore[call-arg]

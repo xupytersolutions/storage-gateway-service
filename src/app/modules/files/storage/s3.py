@@ -1,10 +1,11 @@
+# pyright: reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownVariableType=false
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-import boto3
+from boto3.session import Session  # type: ignore[reportMissingTypeStubs]
 
 from app.modules.files.storage.base import StorageError
 
@@ -23,13 +24,13 @@ class S3Storage:
     ):
         if not bucket:
             raise StorageError("S3 bucket is required")
-        session = boto3.session.Session(
+        session = Session(
             aws_access_key_id=access_key_id or None,
             aws_secret_access_key=secret_access_key or None,
             region_name=region or "us-east-1",
         )
         self.bucket = bucket
-        self.client = session.client("s3", endpoint_url=endpoint_url or None)
+        self.client: Any = session.client("s3", endpoint_url=endpoint_url or None)
 
     async def upload(
         self, *, key: str, source: Any, content_type: str | None, size_bytes: int
@@ -52,7 +53,7 @@ class S3Storage:
         if start > 0 or end is not None:
             kwargs["Range"] = f"bytes={start}-{'' if end is None else end}"
         try:
-            resp = await asyncio.to_thread(self.client.get_object, **kwargs)
+            resp = await asyncio.to_thread(self.client.get_object, **kwargs)  # type: ignore[reportUnknownMemberType,reportUnknownArgumentType]
         except Exception as e:
             raise StorageError(str(e)) from e
         body = resp["Body"]
@@ -63,18 +64,18 @@ class S3Storage:
                     break
                 yield chunk
         finally:
-            await asyncio.to_thread(body.close)
+            await asyncio.to_thread(body.close)  # type: ignore[reportUnknownMemberType,reportUnknownArgumentType]
 
     async def delete(self, *, key: str) -> None:
         try:
-            await asyncio.to_thread(self.client.delete_object, Bucket=self.bucket, Key=key)
+            await asyncio.to_thread(self.client.delete_object, Bucket=self.bucket, Key=key)  # type: ignore[reportUnknownMemberType,reportUnknownArgumentType]
         except Exception as e:
             raise StorageError(str(e)) from e
 
     async def get_url(self, *, key: str, expires_in_seconds: int) -> str | None:
         try:
             return await asyncio.to_thread(
-                self.client.generate_presigned_url,
+                self.client.generate_presigned_url,  # type: ignore[reportUnknownMemberType,reportUnknownArgumentType]
                 "get_object",
                 Params={"Bucket": self.bucket, "Key": key},
                 ExpiresIn=expires_in_seconds,
@@ -84,7 +85,7 @@ class S3Storage:
 
     async def health_check(self) -> bool:
         try:
-            await asyncio.to_thread(self.client.head_bucket, Bucket=self.bucket)
+            await asyncio.to_thread(self.client.head_bucket, Bucket=self.bucket)  # type: ignore[reportUnknownMemberType,reportUnknownArgumentType]
             return True
         except Exception:
             return False

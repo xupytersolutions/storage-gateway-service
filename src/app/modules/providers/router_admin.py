@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models import StorageProvider
 from app.db.session import get_db_session
 from app.modules.auth.service import current_admin
 from app.modules.providers.schemas import ProviderCreate, ProviderOut, ProviderUpdate
@@ -10,14 +11,14 @@ from app.shared.envelope import envelope
 router = APIRouter(prefix="/admin/providers", tags=["admin-providers"])
 
 
-def _out(p) -> ProviderOut:
+def _out(p: "StorageProvider") -> ProviderOut:
     return ProviderOut(
         id=p.id,
         name=p.name,
         type=p.type,
         enabled=p.enabled,
         priority=p.priority,
-        config=p.config or {},
+        config=dict(p.config or {}),
         max_file_size_bytes=p.max_file_size_bytes,
         max_total_bytes=p.max_total_bytes,
         health_status=p.health_status,

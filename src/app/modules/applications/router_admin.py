@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models import ApiKey, Application
 from app.db.session import get_db_session
 from app.modules.applications.schemas import (
     ApiKeyCreate,
@@ -16,6 +17,7 @@ from app.modules.applications.service import (
     list_api_keys,
     list_applications,
     revoke_api_key,
+    rotate_api_key,
     update_application,
 )
 from app.modules.auth.service import current_admin
@@ -24,19 +26,19 @@ from app.shared.envelope import envelope
 router = APIRouter(prefix="/admin/applications", tags=["admin-applications"])
 
 
-def _app_out(a) -> ApplicationOut:
+def _app_out(a: Application) -> ApplicationOut:
     return ApplicationOut(
         id=a.id, name=a.name, slug=a.slug, status=a.status, allow_public_files=a.allow_public_files
     )
 
 
-def _key_out(k) -> ApiKeyOut:
+def _key_out(k: ApiKey) -> ApiKeyOut:
     return ApiKeyOut(
         id=k.id,
         application_id=k.application_id,
         name=k.name,
         key_prefix=k.key_prefix,
-        scopes=k.scopes or [],
+        scopes=list(k.scopes or []),
         status=k.status,
     )
 
@@ -50,7 +52,9 @@ async def list_apps(request: Request, db: AsyncSession = Depends(get_db_session)
 
 @router.post("", status_code=201)
 async def create_app(
-    request: Request, payload: ApplicationCreate, db: AsyncSession = Depends(get_db_session)  # noqa: B008
+    request: Request,
+    payload: ApplicationCreate,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     admin = await current_admin(db, request)
     app = await create_application(
@@ -86,7 +90,10 @@ async def get_keys(app_id: str, request: Request, db: AsyncSession = Depends(get
 
 @router.post("/{app_id}/keys", status_code=201)
 async def post_key(
-    app_id: str, request: Request, payload: ApiKeyCreate, db: AsyncSession = Depends(get_db_session)  # noqa: B008
+    app_id: str,
+    request: Request,
+    payload: ApiKeyCreate,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     await current_admin(db, request)
     key, plaintext = await create_api_key(
@@ -99,8 +106,23 @@ async def post_key(
 
 @router.post("/{app_id}/keys/{key_id}/revoke")
 async def post_revoke(
-    app_id: str, key_id: str, request: Request, db: AsyncSession = Depends(get_db_session)  # noqa: B008
+    app_id: str,
+    key_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     await current_admin(db, request)
     key = await revoke_api_key(db, app_id=app_id, key_id=key_id)
     return envelope(request, _key_out(key))
+
+
+@router.post("/{app_id}/keys/{key_id}/rotate")
+async def post_rotate(
+    app_id: str,
+    key_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    await current_admin(db, request)
+    key, plaintext = await rotate_api_key(db, app_id=app_id, key_id=key_id)
+    return envelope(request, ApiKeyCreatedOut(**_key_out(key).model_dump(), key=plaintext))

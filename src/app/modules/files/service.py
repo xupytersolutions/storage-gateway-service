@@ -83,7 +83,7 @@ async def store_upload(
     on_duplicate: str,
     auto_switch: bool,
     retention_mode: str,
-    expires_at,
+    expires_at: object,
     idle_days: int | None,
 ) -> tuple[FileObject, bool, StorageProvider | None]:
     data = upload.file
@@ -129,7 +129,9 @@ async def store_upload(
 
     # compute expiry
     now = utc_now()
-    exp = expires_at
+    from datetime import datetime
+
+    exp = expires_at if isinstance(expires_at, datetime) else None
     if retention_mode == RETENTION_EXPIRES_AT and exp is None:
         exp = now + timedelta(days=min(30, settings.max_retention_days))
     if retention_mode == RETENTION_IDLE and idle_days is None:
