@@ -21,10 +21,7 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
 
-    database_url: str = Field(
-        default="postgresql+asyncpg://postgres:postgres@xupyter-db:5432/storage_gateway",
-        min_length=1,
-    )
+    database_url: str = Field(..., min_length=1)
 
     max_page_size: int = Field(default=100, ge=1, le=500)
     default_page_size: int = Field(default=20, ge=1)
