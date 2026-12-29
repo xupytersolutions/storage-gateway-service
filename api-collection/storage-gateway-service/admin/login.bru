@@ -1,0 +1,17 @@
+meta {
+  name: Admin Login
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/login
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "admin@example.com",
+    "password": "a-strong-password-12plus"
+  }
+}

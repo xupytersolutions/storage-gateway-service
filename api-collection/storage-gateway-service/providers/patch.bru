@@ -1,0 +1,21 @@
+meta {
+  name: Update Provider
+  type: http
+}
+
+patch {
+  url: {{baseUrl}}{{apiPrefix}}/admin/providers/{{providerId}}
+  body: json
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "enabled": true,
+    "priority": 1
+  }
+}
