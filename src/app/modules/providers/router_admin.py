@@ -1,0 +1,57 @@
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_db_session
+from app.modules.auth.service import current_admin
+from app.modules.providers.schemas import ProviderCreate, ProviderOut, ProviderUpdate
+from app.modules.providers.service import create_provider, list_providers, update_provider
+from app.shared.envelope import envelope
+
+router = APIRouter(prefix="/admin/providers", tags=["admin-providers"])
+
+
+def _out(p) -> ProviderOut:
+    return ProviderOut(
+        id=p.id,
+        name=p.name,
+        type=p.type,
+        enabled=p.enabled,
+        priority=p.priority,
+        config=p.config or {},
+        max_file_size_bytes=p.max_file_size_bytes,
+        max_total_bytes=p.max_total_bytes,
+        health_status=p.health_status,
+    )
+
+
+@router.get("")
+async def get_providers(
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    await current_admin(db, request)
+    items = await list_providers(db)
+    return envelope(request, [_out(p) for p in items], total=len(items))
+
+
+@router.post("", status_code=201)
+async def post_provider(
+    request: Request,
+    payload: ProviderCreate,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    await current_admin(db, request)
+    p = await create_provider(db, payload)
+    return envelope(request, _out(p), status_code=201)
+
+
+@router.patch("/{provider_id}")
+async def patch_provider(
+    provider_id: str,
+    request: Request,
+    payload: ProviderUpdate,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    await current_admin(db, request)
+    p = await update_provider(db, provider_id, payload)
+    return envelope(request, _out(p))
