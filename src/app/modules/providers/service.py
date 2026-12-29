@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.errors import AppError
+from app.core.logging import logger
 from app.db.models import StorageProvider
 from app.modules.providers.schemas import ProviderCreate, ProviderUpdate
 from app.shared.ids import new_id
@@ -52,6 +53,7 @@ async def create_provider(db: AsyncSession, payload: ProviderCreate) -> StorageP
     db.add(p)
     await db.commit()
     await db.refresh(p)
+    logger.info("provider_created provider_id=%s name=%s type=%s", p.id, p.name, p.type)
     return p
 
 
@@ -84,6 +86,7 @@ async def update_provider(
     p.updated_at = utc_now()
     await db.commit()
     await db.refresh(p)
+    logger.info("provider_updated provider_id=%s name=%s", p.id, p.name)
     return p
 
 
@@ -99,3 +102,33 @@ def provider_secrets(provider: StorageProvider) -> dict[str, str]:
     for k, v in data_map.items():
         out[str(k)] = str(v)
     return out
+
+
+async def mark_provider_health(
+    db: AsyncSession, provider: StorageProvider, *, healthy: bool
+) -> StorageProvider:
+    provider.health_status = "healthy" if healthy else "unhealthy"
+    provider.last_health_at = utc_now()
+    provider.updated_at = utc_now()
+    await db.commit()
+    await db.refresh(provider)
+    logger.info(
+        "provider_health_checked provider_id=%s name=%s status=%s",
+        provider.id,
+        provider.name,
+        provider.health_status,
+    )
+    return provider
+
+
+async def check_provider_health(db: AsyncSession, provider_id: str) -> StorageProvider:
+    from app.modules.files.storage.factory import build_storage
+
+    provider = await get_provider(db, provider_id)
+    try:
+        adapter = build_storage(provider)
+        healthy = bool(await adapter.health_check())
+    except Exception:
+        logger.warning("provider_health_error provider_id=%s name=%s", provider.id, provider.name)
+        healthy = False
+    return await mark_provider_health(db, provider, healthy=healthy)

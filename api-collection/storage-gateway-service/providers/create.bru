@@ -1,0 +1,27 @@
+meta {
+  name: Create Provider
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/providers
+  body: json
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name": "local",
+    "type": "filesystem",
+    "enabled": true,
+    "priority": 1,
+    "config": { "base_path": "./data/storage" },
+    "secrets": {},
+    "max_file_size_bytes": 104857600,
+    "max_total_bytes": 10737418240
+  }
+}

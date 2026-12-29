@@ -5,7 +5,13 @@ from app.db.models import StorageProvider
 from app.db.session import get_db_session
 from app.modules.auth.service import current_admin
 from app.modules.providers.schemas import ProviderCreate, ProviderOut, ProviderUpdate
-from app.modules.providers.service import create_provider, list_providers, update_provider
+from app.modules.providers.service import (
+    check_provider_health,
+    create_provider,
+    get_provider,
+    list_providers,
+    update_provider,
+)
 from app.shared.envelope import envelope
 
 router = APIRouter(prefix="/admin/providers", tags=["admin-providers"])
@@ -22,6 +28,7 @@ def _out(p: "StorageProvider") -> ProviderOut:
         max_file_size_bytes=p.max_file_size_bytes,
         max_total_bytes=p.max_total_bytes,
         health_status=p.health_status,
+        last_health_at=p.last_health_at,
     )
 
 
@@ -46,6 +53,17 @@ async def post_provider(
     return envelope(request, _out(p), status_code=201)
 
 
+@router.get("/{provider_id}")
+async def get_provider_by_id(
+    provider_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    await current_admin(db, request)
+    p = await get_provider(db, provider_id)
+    return envelope(request, _out(p))
+
+
 @router.patch("/{provider_id}")
 async def patch_provider(
     provider_id: str,
@@ -55,4 +73,15 @@ async def patch_provider(
 ):
     await current_admin(db, request)
     p = await update_provider(db, provider_id, payload)
+    return envelope(request, _out(p))
+
+
+@router.post("/{provider_id}/health-check")
+async def post_provider_health_check(
+    provider_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    await current_admin(db, request)
+    p = await check_provider_health(db, provider_id)
     return envelope(request, _out(p))

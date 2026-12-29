@@ -5,7 +5,7 @@ from datetime import timedelta
 from typing import BinaryIO
 
 from fastapi import UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -18,8 +18,11 @@ from app.core.constants import (
     VISIBILITY_PUBLIC,
 )
 from app.core.errors import AppError
+from app.core.logging import logger
 from app.db.models import Application, FileObject, StorageProvider
+from app.modules.files.selector import select_provider
 from app.modules.files.storage.factory import build_storage
+from app.modules.providers.service import mark_provider_health
 from app.shared.ids import new_id
 from app.shared.time import utc_now
 
@@ -33,38 +36,6 @@ def sha256_of(source: BinaryIO) -> str:
     return h.hexdigest()
 
 
-async def provider_used_bytes(db: AsyncSession, provider_id: str) -> int:
-    res = await db.execute(
-        select(func.coalesce(func.sum(FileObject.size_bytes), 0)).where(
-            FileObject.provider_id == provider_id, FileObject.status == STATUS_ACTIVE
-        )
-    )
-    return int(res.scalar_one() or 0)
-
-
-async def pick_provider(db: AsyncSession, *, size_bytes: int) -> StorageProvider:
-    res = await db.execute(
-        select(StorageProvider)
-        .where(StorageProvider.enabled.is_(True))
-        .order_by(StorageProvider.priority.asc(), StorageProvider.created_at.asc())
-    )
-    providers = list(res.scalars().all())
-    if not providers:
-        raise AppError("PROVIDER_NOT_CONFIGURED")
-    quota_blocked = False
-    for p in providers:
-        if p.max_file_size_bytes is not None and size_bytes > p.max_file_size_bytes:
-            continue
-        used = await provider_used_bytes(db, p.id)
-        if p.max_total_bytes is not None and used + size_bytes > p.max_total_bytes:
-            quota_blocked = True
-            continue
-        return p
-    if quota_blocked:
-        raise AppError("PROVIDER_QUOTA_EXCEEDED")
-    raise AppError("FILE_TOO_LARGE")
-
-
 async def resolve_file_url(provider: StorageProvider | None, key: str) -> str | None:
     if settings.cdn_base_url:
         return f"{settings.cdn_base_url.rstrip('/')}/{key}"
@@ -72,6 +43,39 @@ async def resolve_file_url(provider: StorageProvider | None, key: str) -> str | 
         return None
     adapter = build_storage(provider)
     return await adapter.get_url(key=key, expires_in_seconds=settings.signed_url_ttl_seconds)
+
+
+def _validate_retention(
+    *,
+    retention_mode: str,
+    expires_at: object,
+    idle_days: int | None,
+) -> tuple[object, int | None]:
+    from datetime import datetime
+
+    now = utc_now()
+    exp = expires_at if isinstance(expires_at, datetime) else None
+    if retention_mode == RETENTION_EXPIRES_AT and exp is None:
+        exp = now + timedelta(days=min(30, settings.max_retention_days))
+    if retention_mode == RETENTION_IDLE and idle_days is None:
+        idle_days = min(settings.max_idle_days, 30)
+    if exp and exp > now + timedelta(days=settings.max_retention_days):
+        raise AppError("VALIDATION_ERROR", message="expires_at exceeds max retention")
+    if idle_days and idle_days > settings.max_idle_days:
+        raise AppError("VALIDATION_ERROR", message="idle_days exceeds max")
+    return exp, idle_days
+
+
+async def _find_existing(db: AsyncSession, *, app_id: str, digest: str) -> FileObject | None:
+    return await db.scalar(
+        select(FileObject)
+        .where(
+            FileObject.application_id == app_id,
+            FileObject.sha256 == digest,
+            FileObject.status == STATUS_ACTIVE,
+        )
+        .order_by(FileObject.created_at.desc())
+    )
 
 
 async def store_upload(
@@ -97,15 +101,7 @@ async def store_upload(
         )
 
     digest = sha256_of(data)
-    existing = await db.scalar(
-        select(FileObject)
-        .where(
-            FileObject.application_id == app.id,
-            FileObject.sha256 == digest,
-            FileObject.status == STATUS_ACTIVE,
-        )
-        .order_by(FileObject.created_at.desc())
-    )
+    existing = await _find_existing(db, app_id=app.id, digest=digest)
     if existing and on_duplicate in {DEDUP_REUSE, DEDUP_REJECT}:
         if on_duplicate == DEDUP_REJECT:
             raise AppError("FILE_DUPLICATE")
@@ -117,49 +113,60 @@ async def store_upload(
     if visibility == VISIBILITY_PUBLIC and not app.allow_public_files:
         raise AppError("PUBLIC_FILES_DISABLED")
 
-    errors: list[str] = []
-    res = await db.execute(
-        select(StorageProvider)
-        .where(StorageProvider.enabled.is_(True))
-        .order_by(StorageProvider.priority.asc(), StorageProvider.created_at.asc())
+    exp, idle_days = _validate_retention(
+        retention_mode=retention_mode, expires_at=expires_at, idle_days=idle_days
     )
-    providers = list(res.scalars().all())
-    if not providers:
-        raise AppError("PROVIDER_NOT_CONFIGURED")
 
-    # compute expiry
-    now = utc_now()
-    from datetime import datetime
-
-    exp = expires_at if isinstance(expires_at, datetime) else None
-    if retention_mode == RETENTION_EXPIRES_AT and exp is None:
-        exp = now + timedelta(days=min(30, settings.max_retention_days))
-    if retention_mode == RETENTION_IDLE and idle_days is None:
-        idle_days = min(settings.max_idle_days, 30)
-    if exp and exp > now + timedelta(days=settings.max_retention_days):
-        raise AppError("VALIDATION_ERROR", message="expires_at exceeds max retention")
-    if idle_days and idle_days > settings.max_idle_days:
-        raise AppError("VALIDATION_ERROR", message="idle_days exceeds max")
-
-    for idx, provider in enumerate(providers):
-        if provider.max_file_size_bytes is not None and size_bytes > provider.max_file_size_bytes:
-            continue
-        used = await provider_used_bytes(db, provider.id)
-        if provider.max_total_bytes is not None and used + size_bytes > provider.max_total_bytes:
-            errors.append(f"{provider.name}:quota")
-            continue
-        adapter = build_storage(provider)
+    excluded: set[str] = set()
+    attempts = 0
+    last_error: AppError | None = None
+    while True:
+        attempts += 1
+        try:
+            provider = await select_provider(
+                db, size_bytes=size_bytes, auto_switch=auto_switch, exclude_ids=excluded
+            )
+        except AppError as e:
+            # if we already tried and failed over, surface unavailability
+            if excluded and e.code in {"PROVIDER_NOT_CONFIGURED", "PROVIDER_UNAVAILABLE"}:
+                raise AppError("PROVIDER_UNAVAILABLE") from e
+            raise
+        try:
+            adapter = build_storage(provider)
+        except Exception:
+            logger.warning(
+                "provider_build_failed provider_id=%s provider=%s auto_switch=%s attempt=%s",
+                provider.id,
+                provider.name,
+                auto_switch,
+                attempts,
+            )
+            await mark_provider_health(db, provider, healthy=False)
+            excluded.add(provider.id)
+            last_error = AppError("PROVIDER_UNAVAILABLE")
+            if auto_switch:
+                continue
+            raise last_error from None
         key = new_id()
         data.seek(0)
         try:
             await adapter.upload(
                 key=key, source=data, content_type=upload.content_type, size_bytes=size_bytes
             )
-        except Exception as e:
-            errors.append(f"{provider.name}:upload")
-            if auto_switch and idx < len(providers) - 1:
+        except Exception:
+            logger.warning(
+                "provider_upload_failed provider_id=%s provider=%s auto_switch=%s attempt=%s",
+                provider.id,
+                provider.name,
+                auto_switch,
+                attempts,
+            )
+            await mark_provider_health(db, provider, healthy=False)
+            excluded.add(provider.id)
+            last_error = AppError("PROVIDER_UNAVAILABLE")
+            if auto_switch:
                 continue
-            raise AppError("PROVIDER_UNAVAILABLE", message=f"Upload failed: {e}") from e
+            raise last_error from None
 
         row = FileObject(
             id=key,
@@ -174,10 +181,10 @@ async def store_upload(
             visibility=visibility,
             status=STATUS_ACTIVE,
             retention_mode=retention_mode,
-            expires_at=exp,
+            expires_at=exp,  # type: ignore[arg-type]
             idle_days=idle_days,
             last_accessed_at=None,
-            created_at=now,
+            created_at=utc_now(),
         )
         db.add(row)
         try:
@@ -187,11 +194,18 @@ async def store_upload(
             try:
                 await adapter.delete(key=key)
             except Exception:
-                pass
+                logger.exception(
+                    "upload_rollback_delete_failed provider_id=%s key=%s", provider.id, key
+                )
             raise
         await db.refresh(row)
+        await mark_provider_health(db, provider, healthy=True)
+        logger.info(
+            "file_stored file_id=%s app_id=%s provider_id=%s provider=%s size=%s deduped=false",
+            row.id,
+            app.id,
+            provider.id,
+            provider.name,
+            size_bytes,
+        )
         return row, False, provider
-
-    if any(e.endswith(":quota") for e in errors):
-        raise AppError("PROVIDER_QUOTA_EXCEEDED")
-    raise AppError("PROVIDER_UNAVAILABLE")

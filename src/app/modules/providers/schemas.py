@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -32,3 +34,4 @@ class ProviderOut(BaseModel):
     max_file_size_bytes: int | None
     max_total_bytes: int | None
     health_status: str
+    last_health_at: datetime | None = None

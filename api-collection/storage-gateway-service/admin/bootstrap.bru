@@ -1,0 +1,17 @@
+meta {
+  name: Admin Bootstrap
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/bootstrap
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "admin@example.com",
+    "password": "a-strong-password-12plus"
+  }
+}

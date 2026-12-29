@@ -1,0 +1,22 @@
+meta {
+  name: Upload File
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/files
+  body: multipartForm
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiKey}}
+}
+
+body:multipart-form {
+  file: @file()
+  visibility: private
+  on_duplicate: reuse
+  auto_switch: true
+  retention_mode: keep
+}

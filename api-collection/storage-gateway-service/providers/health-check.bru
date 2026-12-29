@@ -1,0 +1,14 @@
+meta {
+  name: Provider Health Check
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/providers/{{providerId}}/health-check
+  body: none
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
