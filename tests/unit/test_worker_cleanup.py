@@ -16,15 +16,15 @@ from app.worker import cleanup_once
 
 _ = _models
 
-TEST_DATABASE_URL = os.getenv(
-    "TEST_DATABASE_URL",
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
     "postgresql+asyncpg://zaid@/storage_gateway_test?host=/var/run/postgresql",
 )
 
 
 @pytest.fixture
 async def db_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(DATABASE_URL, poolclass=NullPool)
     Session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     async with Session() as session:
         await session.execute(

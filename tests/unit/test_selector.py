@@ -15,15 +15,15 @@ from app.modules.files.selector import select_provider
 
 _ = _models
 
-TEST_DATABASE_URL = os.getenv(
-    "TEST_DATABASE_URL",
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
     "postgresql+asyncpg://zaid@/storage_gateway_test?host=/var/run/postgresql",
 )
 
 
 @pytest.fixture
 async def db() -> AsyncIterator[AsyncSession]:
-    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(DATABASE_URL, poolclass=NullPool)
     session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     async with session_factory() as session:
         await session.execute(

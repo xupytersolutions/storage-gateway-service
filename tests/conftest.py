@@ -6,10 +6,7 @@ from typing import Any, cast
 
 os.environ.setdefault(
     "DATABASE_URL",
-    os.getenv(
-        "TEST_DATABASE_URL",
-        "postgresql+asyncpg://zaid@/storage_gateway_test?host=/var/run/postgresql",
-    ),
+    "postgresql+asyncpg://zaid@/storage_gateway_test?host=/var/run/postgresql",
 )
 os.environ.setdefault("ENCRYPTION_SECRET", "test-secret-32-characters-minimum!!")
 os.environ.setdefault("APP_ENV", "test")
@@ -29,10 +26,7 @@ from app.main import app
 
 _ = _models
 
-TEST_DATABASE_URL = os.getenv(
-    "TEST_DATABASE_URL",
-    "postgresql+asyncpg://zaid@/storage_gateway_test?host=/var/run/postgresql",
-)
+DATABASE_URL = os.environ["DATABASE_URL"]
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "a-strong-password-12plus"
 _TABLES = "files, api_keys, admin_sessions, applications, storage_providers, admins"
@@ -41,7 +35,7 @@ _TABLES = "files, api_keys, admin_sessions, applications, storage_providers, adm
 @pytest.fixture(scope="session", autouse=True)
 def _schema() -> None:
     async def setup() -> None:
-        engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+        engine = create_async_engine(DATABASE_URL, poolclass=NullPool)
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.drop_all)
             await connection.run_sync(Base.metadata.create_all)
@@ -52,7 +46,7 @@ def _schema() -> None:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(DATABASE_URL, poolclass=NullPool)
     session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
     async def override_session() -> AsyncIterator[AsyncSession]:
