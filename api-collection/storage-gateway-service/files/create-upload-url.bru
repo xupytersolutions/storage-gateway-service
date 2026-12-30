@@ -1,0 +1,26 @@
+meta {
+  name: Create Upload URL
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/files/upload-urls
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiKey}}
+}
+
+body:json {
+  {
+    "filename": "example.txt",
+    "content_types": ["text/plain"],
+    "max_size_bytes": 1048576,
+    "expires_in_seconds": 900,
+    "visibility": "private",
+    "on_duplicate": "reject",
+    "retention_mode": "keep"
+  }
+}
