@@ -7,6 +7,7 @@ from app.core.constants import RETENTION_IDLE, STATUS_ACTIVE, STATUS_EXPIRED
 from app.core.logging import configure_logging, logger
 from app.db.models import FileObject, StorageProvider
 from app.db.session import SessionLocal
+from app.modules.files.service import cleanup_upload_capabilities
 from app.modules.files.storage.factory import build_storage
 from app.shared.time import utc_now
 
@@ -65,6 +66,13 @@ async def run() -> None:
                 logger.info("cleanup removed=%s", n)
         except Exception:
             logger.exception("cleanup loop error")
+        try:
+            async with SessionLocal() as db:
+                c = await cleanup_upload_capabilities(db)
+            if c:
+                logger.info("upload_capability_cleanup count=%s", c)
+        except Exception:
+            logger.exception("upload_capability_cleanup_error")
         await asyncio.sleep(settings.cleanup_interval_seconds)
 
 

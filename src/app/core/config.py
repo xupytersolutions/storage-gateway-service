@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     signed_url_ttl_seconds: int = Field(default=3600, ge=60, le=604_800)
     default_auto_switch: bool = Field(default=True)
 
+    upload_url_default_ttl_seconds: int = Field(default=900, ge=60, le=604_800)
+    upload_url_max_ttl_seconds: int = Field(default=86_400, ge=60, le=604_800)
+    upload_url_lease_seconds: int = Field(default=300, ge=30, le=3600)
+    upload_url_max_content_types: int = Field(default=20, ge=1, le=100)
+
     max_retention_days: int = Field(default=3650, ge=1)
     max_idle_days: int = Field(default=365, ge=1)
     last_access_touch_seconds: int = Field(default=300, ge=0)
@@ -97,6 +102,12 @@ class Settings(BaseSettings):
     def validate_pagination(self) -> "Settings":
         if self.default_page_size > self.max_page_size:
             raise ValueError("default_page_size must be <= max_page_size")
+        return self
+
+    @model_validator(mode="after")
+    def validate_upload_url(self) -> "Settings":
+        if self.upload_url_default_ttl_seconds > self.upload_url_max_ttl_seconds:
+            raise ValueError("upload_url_default_ttl_seconds must be <= upload_url_max_ttl_seconds")
         return self
 
     @model_validator(mode="after")

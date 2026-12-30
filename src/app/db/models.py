@@ -118,3 +118,44 @@ class FileObject(Base):
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UploadCapability(Base):
+    __tablename__ = "upload_capabilities"
+
+    id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    application_id: Mapped[str] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), index=True
+    )
+    created_by_api_key_id: Mapped[str | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    max_size_bytes: Mapped[int] = mapped_column(BigInteger)
+    allowed_content_types: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    filename: Mapped[str | None] = mapped_column(String(1024))
+    visibility: Mapped[str] = mapped_column(String(16), default="private")
+    on_duplicate: Mapped[str] = mapped_column(String(16), default="reuse")
+    retention_mode: Mapped[str] = mapped_column(String(16), default="keep")
+    retention_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    idle_days: Mapped[int | None] = mapped_column(Integer)
+    staging_provider_id: Mapped[str | None] = mapped_column(
+        ForeignKey("storage_providers.id", ondelete="SET NULL"), index=True
+    )
+    staging_provider_name: Mapped[str | None] = mapped_column(String(32))
+    staging_storage_key: Mapped[str | None] = mapped_column(String(1024))
+    staging_content_type: Mapped[str | None] = mapped_column(String(255))
+    staging_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    staging_sha256: Mapped[str | None] = mapped_column(String(64))
+    lease_owner: Mapped[str | None] = mapped_column(String(64), index=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    file_id: Mapped[str | None] = mapped_column(
+        ForeignKey("files.id", ondelete="SET NULL"), index=True
+    )
+    failure_reason: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
