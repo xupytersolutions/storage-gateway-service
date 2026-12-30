@@ -26,11 +26,16 @@ def register_middleware(app: FastAPI) -> None:
         response = await call_next(request)
         duration_ms = int((time.perf_counter() - started) * 1000)
         response.headers[REQUEST_ID_HEADER] = request_id
+        path = request.url.path
+        if path.startswith("/api/v1/uploads/"):
+            path = "/api/v1/uploads/{token}"
+        elif path.startswith("/uploads/"):
+            path = "/uploads/{token}"
         log = logger.debug if request.url.path in {"/health", "/ready"} else logger.info
         log(
             "request method=%s path=%s status=%s duration_ms=%s request_id=%s",
             request.method,
-            request.url.path,
+            path,
             response.status_code,
             duration_ms,
             request_id,

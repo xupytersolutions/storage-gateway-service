@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Uplo
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request as StarletteRequest
 
 from app.core.config import settings
 from app.core.constants import (
@@ -19,16 +20,26 @@ from app.core.constants import (
     VISIBILITY_PUBLIC,
 )
 from app.core.errors import AppError
+from app.core.logging import logger
 from app.db.models import ApiKey, Application, FileObject, StorageProvider
 from app.db.session import get_db_session
 from app.modules.files.deps import require_file_scope
-from app.modules.files.schemas import FileOut, Retention
-from app.modules.files.service import resolve_file_url, store_upload
+from app.modules.files.schemas import FileOut, Retention, UploadUrlCreate, UploadUrlOut
+from app.modules.files.service import (
+    acquire_upload_lease,
+    create_upload_capability,
+    fail_upload_capability,
+    finalize_upload_capability,
+    resolve_file_url,
+    store_staged_upload,
+    store_upload,
+)
 from app.modules.files.storage.factory import build_storage
 from app.shared.envelope import envelope
 from app.shared.time import utc_now
 
 router = APIRouter(prefix="/files", tags=["files"])
+public_upload_router = APIRouter(tags=["uploads"])
 
 
 def _retention(row: FileObject) -> Retention:
@@ -91,6 +102,118 @@ async def upload_files(
         )
         items.append(_out(row, url=url, deduped=deduped).model_dump())
     return envelope(request, items, status_code=201, total=len(items))
+
+
+@router.post("/upload-urls", status_code=201)
+async def create_upload_url(
+    request: Request,
+    payload: UploadUrlCreate,
+    ctx: tuple[ApiKey, Application] = Depends(require_file_scope(FILE_SCOPE_WRITE)),  # noqa: B008
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    key, app = ctx
+    cap, token = await create_upload_capability(
+        db,
+        app=app,
+        created_by_api_key_id=key.id,
+        filename=payload.filename,
+        content_types=payload.content_types,
+        max_size_bytes=payload.max_size_bytes,
+        expires_in_seconds=payload.expires_in_seconds,
+        visibility=payload.visibility,
+        on_duplicate=payload.on_duplicate,
+        retention_mode=payload.retention_mode,
+        idle_days=payload.idle_days,
+    )
+    upload_url = f"{settings.api_prefix}/uploads/{token}"
+    out = UploadUrlOut(
+        id=cap.id,
+        application_id=cap.application_id,
+        upload_url=upload_url,
+        token_expires_at=cap.expires_at,
+        max_size_bytes=cap.max_size_bytes,
+        content_types=list(cap.allowed_content_types or []),
+        filename=cap.filename or "",
+        visibility=cap.visibility,  # type: ignore[arg-type]
+        status=cap.status,
+    )
+    return envelope(request, out.model_dump(), status_code=201)
+
+
+@public_upload_router.put("/uploads/{token}")
+async def upload_by_capability(
+    token: str,
+    request: StarletteRequest,
+    db: AsyncSession = Depends(get_db_session),  # noqa: B008
+):
+    content_type = request.headers.get("content-type")
+    content_length_raw = request.headers.get("content-length")
+    content_length = (
+        int(content_length_raw) if content_length_raw and content_length_raw.isdigit() else None
+    )
+    cap, provider = await acquire_upload_lease(
+        db, token=token, content_type=content_type, content_length=content_length
+    )
+    lease_owner = cap.lease_owner or ""
+    try:
+        import tempfile
+
+        max_bytes = min(cap.max_size_bytes, settings.max_upload_size_mb * 1024 * 1024)
+        spool = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+        received = 0
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > max_bytes:
+                raise AppError("FILE_TOO_LARGE", message="File exceeds max allowed size")
+            spool.write(chunk)
+        spool.seek(0)
+        try:
+            size_bytes, digest = await store_staged_upload(
+                db, cap=cap, provider=provider, source=spool
+            )
+            row, deduped = await finalize_upload_capability(
+                db,
+                capability_id=cap.id,
+                lease_owner=lease_owner,
+                size_bytes=size_bytes,
+                digest=digest,
+            )
+        finally:
+            spool.close()
+        # resolve URL
+        provider_row = (
+            await db.get(StorageProvider, row.provider_id) if row.provider_id else provider
+        )
+        url = await resolve_file_url(
+            provider_row, file_id=row.id, storage_key=row.storage_key, visibility=row.visibility
+        )
+        out = _out(row, url=url, deduped=deduped)
+        return envelope(request, out.model_dump(), status_code=201)
+    except AppError as e:
+        # release lease for retry on transient/storage/validation-during-upload cases except terminal ones
+        terminal = {
+            "UPLOAD_URL_CONSUMED",
+            "UPLOAD_URL_EXPIRED",
+            "UPLOAD_URL_NOT_FOUND",
+            "FILE_DUPLICATE",
+        }
+        if e.code not in terminal and lease_owner:
+            try:
+                await fail_upload_capability(
+                    db, capability_id=cap.id, lease_owner=lease_owner, reason=e.code
+                )
+            except Exception:
+                logger.warning("upload_capability_fail_release_error capability_id=%s", cap.id)
+        raise
+    except Exception as e:
+        if lease_owner:
+            try:
+                await fail_upload_capability(
+                    db, capability_id=cap.id, lease_owner=lease_owner, reason="internal_error"
+                )
+            except Exception:
+                logger.warning("upload_capability_fail_release_error capability_id=%s", cap.id)
+        raise AppError("PROVIDER_UNAVAILABLE", message=f"Upload failed: {e}") from e
 
 
 @router.get("")

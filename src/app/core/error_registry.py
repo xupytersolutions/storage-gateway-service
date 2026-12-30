@@ -36,6 +36,14 @@ ERROR_REGISTRY: dict[str, ErrorSpec] = {
     "PUBLIC_FILES_DISABLED": ErrorSpec(
         "Public files are disabled for this application", 403, "forbidden"
     ),
+    "UPLOAD_URL_NOT_FOUND": ErrorSpec("Upload URL not found", 404, "not_found"),
+    "UPLOAD_URL_EXPIRED": ErrorSpec("Upload URL has expired", 410, "gone"),
+    "UPLOAD_URL_CONSUMED": ErrorSpec("Upload URL has already been used", 429, "too_many_requests"),
+    "UPLOAD_URL_BUSY": ErrorSpec("Upload is currently in progress", 409, "conflict"),
+    "UPLOAD_CONTENT_TYPE_NOT_ALLOWED": ErrorSpec(
+        "Content type not allowed for this upload URL", 415, "unsupported_media_type"
+    ),
+    "UPLOAD_SIZE_MISMATCH": ErrorSpec("Upload size is not allowed", 413, "payload_too_large"),
     "NOT_FOUND": ErrorSpec("Resource not found", 404, "not_found"),
     "METHOD_NOT_ALLOWED": ErrorSpec("Method not allowed", 405, "method_not_allowed"),
     "INTERNAL_ERROR": ErrorSpec("Internal server error", 500, "internal_error"),
