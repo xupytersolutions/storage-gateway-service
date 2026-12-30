@@ -1,0 +1,18 @@
+meta {
+  name: Upload By Capability URL
+  type: http
+}
+
+put {
+  url: {{baseUrl}}{{apiPrefix}}/uploads/{{uploadToken}}
+  body: file
+  auth: none
+}
+
+headers {
+  Content-Type: {{uploadContentType}}
+}
+
+body:file {
+  file: @file()
+}
