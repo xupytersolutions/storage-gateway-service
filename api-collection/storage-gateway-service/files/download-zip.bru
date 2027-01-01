@@ -1,0 +1,14 @@
+meta {
+  name: Download File (As Zip)
+  type: http
+}
+
+get {
+  url: {{baseUrl}}{{apiPrefix}}/files/{{fileId}}/download?format=zip
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiKey}}
+}

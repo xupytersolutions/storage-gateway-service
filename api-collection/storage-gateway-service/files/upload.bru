@@ -19,4 +19,16 @@ body:multipart-form {
   on_duplicate: reuse
   auto_switch: true
   retention_mode: keep
+  compression: none
+  compress: false
+  archive_format: none
+  bundle_mode: 
+}
+
+docs {
+  - `compression`: `none|gzip|zstd` (default `none`; if `compress=true` and compression is none, server uses `zstd`)
+  - `compress`: boolean convenience flag (uses `zstd` when compression not specified)
+  - `archive_format`: `none|zip`
+  - `bundle_mode`: `archive` (store as one zip object) or `each` (zip upload contains files to store individually)
+  - multi-file form parts named `file` are supported; with `archive_format=zip&bundle_mode=archive` they are stored as one zip object
 }

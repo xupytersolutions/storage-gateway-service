@@ -1,0 +1,23 @@
+meta {
+  name: Download Bundle (Multiple Files as Zip)
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/files/download-bundle
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{apiKey}}
+}
+
+body:json {
+  {
+    "file_ids": [
+      "{{fileId}}"
+    ],
+    "filename": "bundle.zip"
+  }
+}
