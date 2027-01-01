@@ -28,6 +28,12 @@ class FileOut(BaseModel):
     created_at: datetime
     url: str | None = None
     download_url: str
+    compression: Literal["none", "gzip", "zstd"] = "none"
+    original_size_bytes: int | None = None
+    original_sha256: str | None = None
+    is_archive: bool = False
+    archive_format: Literal["none", "zip"] = "none"
+    bundle_mode: Literal["archive", "each"] | None = None
 
 
 class FileUploadResponse(FileOut):
@@ -43,6 +49,9 @@ class UploadUrlCreate(BaseModel):
     on_duplicate: Literal["allow", "reuse", "reject"] = "reject"
     retention_mode: Literal["keep", "expires_at", "idle"] = RETENTION_KEEP
     idle_days: int | None = Field(default=None, ge=1)
+    compression: Literal["none", "gzip", "zstd"] = "none"
+    archive_format: Literal["none", "zip"] = "none"
+    bundle_mode: Literal["archive", "each"] | None = None
 
 
 class UploadUrlOut(BaseModel):
@@ -55,3 +64,11 @@ class UploadUrlOut(BaseModel):
     filename: str
     visibility: Literal["private", "public"]
     status: str
+    compression: Literal["none", "gzip", "zstd"] = "none"
+    archive_format: Literal["none", "zip"] = "none"
+    bundle_mode: Literal["archive", "each"] | None = None
+
+
+class BundleDownloadRequest(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=100)
+    filename: str | None = Field(default=None, max_length=255)

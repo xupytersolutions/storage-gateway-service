@@ -21,6 +21,15 @@ body:json {
     "expires_in_seconds": 900,
     "visibility": "private",
     "on_duplicate": "reject",
-    "retention_mode": "keep"
+    "retention_mode": "keep",
+    "compression": "none",
+    "archive_format": "none",
+    "bundle_mode": null
   }
+}
+
+docs {
+  - `compression`: `none|gzip|zstd`
+  - `archive_format`: `none|zip`
+  - `bundle_mode`: `archive|each|null` (`each` not supported for one-time upload URL; use multipart upload)
 }

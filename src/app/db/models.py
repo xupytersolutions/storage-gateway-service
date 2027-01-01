@@ -118,6 +118,13 @@ class FileObject(Base):
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    compression: Mapped[str] = mapped_column(String(16), default="none", nullable=False)
+    original_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    original_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    is_archive: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    archive_format: Mapped[str | None] = mapped_column(String(16))
+    bundle_mode: Mapped[str | None] = mapped_column(String(16))
+    original_filename: Mapped[str | None] = mapped_column(String(1024))
 
 
 class UploadCapability(Base):
@@ -159,3 +166,6 @@ class UploadCapability(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    compression: Mapped[str] = mapped_column(String(16), default="none", nullable=False)
+    archive_format: Mapped[str] = mapped_column(String(16), default="none", nullable=False)
+    bundle_mode: Mapped[str | None] = mapped_column(String(16))
