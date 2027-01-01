@@ -1,0 +1,14 @@
+meta {
+  name: Revoke Application API Key
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/applications/{{appId}}/keys/{{apiKeyId}}/revoke
+  body: none
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}

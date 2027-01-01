@@ -1,0 +1,22 @@
+services:
+  api:
+    image: ${IMAGE_REGISTRY:-ghcr.io/xupytersolutions}/storage-gateway-service:${IMAGE_TAG:-latest}
+    build: .
+    env_file:
+      - .env
+    ports:
+      - "${PORT:-8011}:8011"
+    restart: unless-stopped
+
+  worker:
+    image: ${IMAGE_REGISTRY:-ghcr.io/xupytersolutions}/storage-gateway-service:${IMAGE_TAG:-latest}
+    build: .
+    command: ["uv", "run", "storage-gateway-worker"]
+    env_file:
+      - .env
+    restart: unless-stopped
+
+networks:
+  default:
+    name: platform
+    external: true

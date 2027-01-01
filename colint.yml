@@ -1,0 +1,69 @@
+version: 1
+project:
+  name: storage-gateway-service
+languages:
+  - python
+scope:
+  default: all
+  base_branch: main
+ignore:
+  - '**/__pycache__/**'
+  - '**/.venv/**'
+  - '**/dist/**'
+  - '**/.git/**'
+  - '**/migrations/**'
+  - '**/tests/**'
+rules:
+  structure:
+    max_file_lines: 250
+    max_functions: 40
+    max_function_lines: 160
+    max_nesting: 6
+  architecture:
+    no_cycles: false
+  config:
+    hardcoded_allowlist:
+      - '**/config/**'
+      - '**/constants.py'
+      - '**/tests/**'
+      - '**/scripts/**'
+    env_allowlist:
+      - '**/config/**'
+      - '**/*.config.*'
+      - '**/config.*'
+      - '**/env.*'
+      - '**/.env.*'
+      - '**/tests/**'
+      - '**/scripts/**'
+  errors:
+    allowlist:
+      - '**/tests/**'
+      - '**/*.test.*'
+      - '**/*.spec.*'
+      - '**/scripts/**'
+      - '**/config/**'
+      - '**/schema.py'
+      - '**/schemas.py'
+      - '**/validation.py'
+      - '**/crypto.py'
+      - '**/credentials.py'
+      - '**/mapping.py'
+  logging:
+    allow_print:
+      - '**/scripts/**'
+      - '**/cli/**'
+      - '**/bin/**'
+      - '**/tests/**'
+      - '**/*.test.*'
+      - '**/seed.py'
+  http:
+    client_allowlist:
+      - '**/client/**'
+      - '**/sdk/**'
+      - '**/http/**'
+      - '**/core/http_client.py'
+  api:
+    validation: false
+    collection:
+      enabled: false
+      dir: api-collection

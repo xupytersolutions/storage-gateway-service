@@ -1,0 +1,22 @@
+meta {
+  name: Update Application
+  type: http
+}
+
+patch {
+  url: {{baseUrl}}{{apiPrefix}}/admin/applications/{{appId}}
+  body: json
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name": "Tenant App Updated",
+    "status": "active",
+    "allow_public_files": false
+  }
+}

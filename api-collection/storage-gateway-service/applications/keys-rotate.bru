@@ -1,0 +1,18 @@
+meta {
+  name: Rotate Application API Key
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/applications/{{appId}}/keys/{{apiKeyId}}/rotate
+  body: none
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+script:post-response {
+  bru.setVar("apiKey", res.body.data.key);
+}

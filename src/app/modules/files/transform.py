@@ -1,43 +1,33 @@
 # pyright: reportUnknownMemberType=false
 from __future__ import annotations
 
-import gzip
 import hashlib
 import os
 import tempfile
 import zipfile
 import zlib
 from collections.abc import AsyncIterator, Iterator
-from dataclasses import dataclass
 from typing import BinaryIO
 
 import zstandard as zstd
 
 from app.core.constants import COMPRESSION_GZIP, COMPRESSION_NONE, COMPRESSION_ZSTD
 from app.core.errors import AppError
-
-
-@dataclass
-class StoredBlob:
-    path: str
-    stored_size: int
-    stored_sha256: str
-    original_size: int
-    original_sha256: str
-    compression: str
+from app.modules.files.transform_compress import StoredBlob as StoredBlob
+from app.modules.files.transform_compress import prepare_stored_blob as prepare_stored_blob
 
 
 def sha256_fileobj(source: BinaryIO) -> str:
-    h = hashlib.sha256()
+    digest = hashlib.sha256()
     source.seek(0)
     for chunk in iter(lambda: source.read(64 * 1024), b""):
-        h.update(chunk)
+        digest.update(chunk)
     source.seek(0)
-    return h.hexdigest()
+    return digest.hexdigest()
 
 
 def spool_to_temp(source: BinaryIO, *, max_bytes: int) -> tuple[str, int, str]:
-    h = hashlib.sha256()
+    digest = hashlib.sha256()
     size = 0
     fd, path = tempfile.mkstemp(prefix="sg-up-")
     try:
@@ -50,7 +40,7 @@ def spool_to_temp(source: BinaryIO, *, max_bytes: int) -> tuple[str, int, str]:
                 size += len(chunk)
                 if size > max_bytes:
                     raise AppError("FILE_TOO_LARGE", message="File exceeds max allowed size")
-                h.update(chunk)
+                digest.update(chunk)
                 tmp.write(chunk)
     except Exception:
         try:
@@ -58,85 +48,7 @@ def spool_to_temp(source: BinaryIO, *, max_bytes: int) -> tuple[str, int, str]:
         except OSError:
             pass
         raise
-    return path, size, h.hexdigest()
-
-
-def prepare_stored_blob(
-    source_path: str,
-    *,
-    compression: str,
-    original_sha256: str,
-    original_size: int,
-) -> StoredBlob:
-    if compression == COMPRESSION_NONE:
-        # hash stored = original
-        h = hashlib.sha256()
-        size = 0
-        with open(source_path, "rb") as f:
-            for chunk in iter(lambda: f.read(64 * 1024), b""):
-                h.update(chunk)
-                size += len(chunk)
-        return StoredBlob(
-            path=source_path,
-            stored_size=size,
-            stored_sha256=h.hexdigest(),
-            original_size=original_size,
-            original_sha256=original_sha256,
-            compression=COMPRESSION_NONE,
-        )
-
-    fd, out_path = tempfile.mkstemp(prefix="sg-comp-")
-    try:
-        with os.fdopen(fd, "wb") as raw:
-            with open(source_path, "rb") as src:
-                if compression == COMPRESSION_GZIP:
-                    # gzip stream
-                    gw = gzip.GzipFile(fileobj=raw, mode="wb")
-                    try:
-                        while True:
-                            chunk = src.read(64 * 1024)
-                            if not chunk:
-                                break
-                            gw.write(chunk)
-                    finally:
-                        gw.close()  # pyright: ignore[reportUnknownMemberType]
-                    # we need stored hash/size; easier recompute by reading out_path
-                elif compression == COMPRESSION_ZSTD:
-                    cctx = zstd.ZstdCompressor(level=3)
-                    writer = cctx.stream_writer(raw, closefd=False)
-                    try:
-                        while True:
-                            chunk = src.read(64 * 1024)
-                            if not chunk:
-                                break
-                            writer.write(chunk)
-                    finally:
-                        writer.close()
-                else:
-                    raise AppError(
-                        "VALIDATION_ERROR", message=f"Unsupported compression: {compression}"
-                    )
-        # recompute stored hash/size from output (simpler than wrapping)
-        sh = hashlib.sha256()
-        ss = 0
-        with open(out_path, "rb") as f:
-            for chunk in iter(lambda: f.read(64 * 1024), b""):
-                sh.update(chunk)
-                ss += len(chunk)
-        return StoredBlob(
-            path=out_path,
-            stored_size=ss,
-            stored_sha256=sh.hexdigest(),
-            original_size=original_size,
-            original_sha256=original_sha256,
-            compression=compression,
-        )
-    except Exception:
-        try:
-            os.remove(out_path)
-        except OSError:
-            pass
-        raise
+    return path, size, digest.hexdigest()
 
 
 async def iter_decompressed(
@@ -149,23 +61,21 @@ async def iter_decompressed(
             yield chunk
         return
     if compression == COMPRESSION_GZIP:
-        dobj = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+        decompressor = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
         async for chunk in chunks:
-            out = dobj.decompress(chunk)
+            out = decompressor.decompress(chunk)
             if out:
                 yield out
-        tail = dobj.flush()
+        tail = decompressor.flush()
         if tail:
             yield tail
         return
     if compression == COMPRESSION_ZSTD:
-        dctx = zstd.ZstdDecompressor()
-        dobj = dctx.decompressobj()
+        decompressor = zstd.ZstdDecompressor().decompressobj()
         async for chunk in chunks:
-            out = dobj.decompress(chunk)
+            out = decompressor.decompress(chunk)
             if out:
                 yield out
-        # zstd frames flush via decompress; no separate flush needed
         return
     raise AppError("VALIDATION_ERROR", message=f"Unsupported compression: {compression}")
 
@@ -173,18 +83,43 @@ async def iter_decompressed(
 def iter_file_range(
     path: str, *, start: int = 0, end: int | None = None, chunk_size: int = 64 * 1024
 ) -> Iterator[bytes]:
-    with open(path, "rb") as f:
+    with open(path, "rb") as handle:
         if start:
-            f.seek(start)
+            handle.seek(start)
         remaining = None if end is None else end - start + 1
         while remaining is None or remaining > 0:
-            n = chunk_size if remaining is None else min(chunk_size, remaining)
-            chunk = f.read(n)
+            count = chunk_size if remaining is None else min(chunk_size, remaining)
+            chunk = handle.read(count)
             if not chunk:
                 break
             if remaining is not None:
                 remaining -= len(chunk)
             yield chunk
+
+
+def _safe_arc_parts(name: str) -> list[str]:
+    normalized = name.replace("\\", "/")
+    parts = [part for part in normalized.split("/") if part]
+    if not parts or name.startswith("/") or name.startswith("\\") or ".." in parts:
+        raise AppError("VALIDATION_ERROR", message="Zip contains unsafe paths")
+    return parts
+
+
+def _write_entry(
+    zf: zipfile.ZipFile, info: zipfile.ZipInfo, tmp: str, max_entry: int, remaining_total: int
+) -> int:
+    size = 0
+    with open(tmp, "wb") as dst:
+        with zf.open(info, "r") as src:
+            while True:
+                chunk = src.read(64 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_entry or size > remaining_total:
+                    raise AppError("FILE_TOO_LARGE", message="Zip entry exceeds max allowed size")
+                dst.write(chunk)
+    return size
 
 
 def safe_extract_zip(
@@ -194,42 +129,25 @@ def safe_extract_zip(
     max_total_bytes: int = 1024 * 1024 * 1024,
     max_entry_bytes: int = 100 * 1024 * 1024,
 ) -> list[tuple[str, str, int]]:
-    """Extract to temp files. Returns [(arcname, temp_path, size)]."""
     out: list[tuple[str, str, int]] = []
     total = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
-        infos = [i for i in zf.infolist() if not i.is_dir()]
+        infos = [info for info in zf.infolist() if not info.is_dir()]
         if len(infos) > max_entries:
             raise AppError("VALIDATION_ERROR", message="Zip contains too many files")
         for info in infos:
-            name = info.filename
-            normalized = name.replace("\\", "/")
-            parts = [p for p in normalized.split("/") if p]
-            if not parts or name.startswith("/") or name.startswith("\\") or ".." in parts:
-                raise AppError("VALIDATION_ERROR", message="Zip contains unsafe paths")
+            parts = _safe_arc_parts(info.filename)
             if info.file_size > max_entry_bytes:
                 raise AppError("FILE_TOO_LARGE", message="Zip entry exceeds max allowed size")
             total += info.file_size
             if total > max_total_bytes:
                 raise AppError("FILE_TOO_LARGE", message="Zip contents exceed max allowed size")
             fd, tmp = tempfile.mkstemp(prefix="sg-zip-")
-            size = 0
+            os.close(fd)
             try:
-                with os.fdopen(fd, "wb") as dst:
-                    with zf.open(info, "r") as src:
-                        while True:
-                            chunk = src.read(64 * 1024)
-                            if not chunk:
-                                break
-                            size += len(chunk)
-                            if (
-                                size > max_entry_bytes
-                                or total - info.file_size + size > max_total_bytes
-                            ):
-                                raise AppError(
-                                    "FILE_TOO_LARGE", message="Zip entry exceeds max allowed size"
-                                )
-                            dst.write(chunk)
+                size = _write_entry(
+                    zf, info, tmp, max_entry_bytes, max_total_bytes - total + info.file_size
+                )
                 out.append(("/".join(parts), tmp, size))
             except Exception:
                 try:

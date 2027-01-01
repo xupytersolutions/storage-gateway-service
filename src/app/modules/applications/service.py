@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import FILE_SCOPES, STATUS_ACTIVE, STATUS_REVOKED
@@ -6,6 +6,7 @@ from app.core.errors import AppError
 from app.core.security import api_key_prefix, generate_api_key, hash_token
 from app.db.models import ApiKey, Application
 from app.shared.ids import new_id
+from app.shared.pagination import PageParams, sort_spec
 from app.shared.time import utc_now
 
 
@@ -16,9 +17,39 @@ def _slugify(name: str) -> str:
     return out[:120] or f"app-{new_id().lower()[:8]}"
 
 
-async def list_applications(db: AsyncSession) -> list[Application]:
-    res = await db.execute(select(Application).order_by(Application.created_at.desc()))
-    return list(res.scalars().all())
+async def list_applications(
+    db: AsyncSession,
+    *,
+    page: PageParams,
+    status: str | None = None,
+) -> tuple[list[Application], int]:
+    search = page.search
+    status = status or page.filters.get("status")
+    stmt = select(Application)
+    count_stmt = select(func.count()).select_from(Application)
+    if search:
+        pattern = f"%{search.strip()}%"
+        condition = Application.name.ilike(pattern) | Application.slug.ilike(pattern)
+        stmt = stmt.where(condition)
+        count_stmt = count_stmt.where(condition)
+    if status:
+        stmt = stmt.where(Application.status == status)
+        count_stmt = count_stmt.where(Application.status == status)
+    total = int(await db.scalar(count_stmt) or 0)
+    columns = {
+        "name": Application.name,
+        "slug": Application.slug,
+        "status": Application.status,
+        "created_at": Application.created_at,
+        "updated_at": Application.updated_at,
+    }
+    field, descending = sort_spec(
+        page, default="created_at", allowed=set(columns), default_desc=True
+    )
+    column = columns.get(field, Application.created_at)
+    ordering = column.desc() if descending else column.asc()
+    res = await db.execute(stmt.order_by(ordering).offset(page.skip).limit(page.limit))
+    return list(res.scalars().all()), total
 
 
 async def create_application(
@@ -107,12 +138,40 @@ async def create_api_key(
     return key, generated.plaintext
 
 
-async def list_api_keys(db: AsyncSession, *, app_id: str) -> list[ApiKey]:
+async def list_api_keys(
+    db: AsyncSession,
+    *,
+    app_id: str,
+    page: PageParams,
+    status: str | None = None,
+) -> tuple[list[ApiKey], int]:
+    search = page.search
+    status = status or page.filters.get("status")
     await get_application(db, app_id)
-    res = await db.execute(
-        select(ApiKey).where(ApiKey.application_id == app_id).order_by(ApiKey.created_at.desc())
+    stmt = select(ApiKey).where(ApiKey.application_id == app_id)
+    count_stmt = select(func.count()).select_from(ApiKey).where(ApiKey.application_id == app_id)
+    if search:
+        pattern = f"%{search.strip()}%"
+        condition = ApiKey.name.ilike(pattern) | ApiKey.key_prefix.ilike(pattern)
+        stmt = stmt.where(condition)
+        count_stmt = count_stmt.where(condition)
+    if status:
+        stmt = stmt.where(ApiKey.status == status)
+        count_stmt = count_stmt.where(ApiKey.status == status)
+    total = int(await db.scalar(count_stmt) or 0)
+    columns = {
+        "name": ApiKey.name,
+        "status": ApiKey.status,
+        "created_at": ApiKey.created_at,
+        "last_used_at": ApiKey.last_used_at,
+    }
+    field, descending = sort_spec(
+        page, default="created_at", allowed=set(columns), default_desc=True
     )
-    return list(res.scalars().all())
+    column = columns.get(field, ApiKey.created_at)
+    ordering = column.desc() if descending else column.asc()
+    res = await db.execute(stmt.order_by(ordering).offset(page.skip).limit(page.limit))
+    return list(res.scalars().all()), total
 
 
 async def revoke_api_key(db: AsyncSession, *, app_id: str, key_id: str) -> ApiKey:

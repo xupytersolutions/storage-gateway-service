@@ -1,0 +1,26 @@
+meta {
+  name: Create Application API Key
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/applications/{{appId}}/keys
+  body: json
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name": "primary",
+    "scopes": ["files:read", "files:write", "files:delete"]
+  }
+}
+
+script:post-response {
+  bru.setVar("apiKey", res.body.data.key);
+  bru.setVar("apiKeyId", res.body.data.id);
+}

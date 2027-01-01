@@ -1,0 +1,10 @@
+meta {
+  name: List Application API Keys
+  type: http
+}
+
+get {
+  url: {{baseUrl}}{{apiPrefix}}/admin/applications/{{appId}}/keys?skip=0&limit=20&page=&size=&search=&filter=&sort=-created_at
+  body: none
+  auth: none
+}

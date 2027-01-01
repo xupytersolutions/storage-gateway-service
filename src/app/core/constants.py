@@ -1,4 +1,5 @@
 REQUEST_ID_HEADER = "X-Request-ID"
+CORRELATION_ID_HEADER = "X-Correlation-ID"
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 CSRF_HEADER = "X-CSRF-Token"
 
