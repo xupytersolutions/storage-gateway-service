@@ -503,7 +503,11 @@ async def download_file(
             headers = {"Content-Disposition": f'attachment; filename="{zip_name}"', "ETag": etag}
             body = adapter.download(key=row.storage_key, start=0, end=None)
             resp = StreamingResponse(body, media_type="application/zip", headers=headers)
-            resp.headers["Cache-Control"] = "public, max-age=3600" if row.visibility == VISIBILITY_PUBLIC else "private, no-store"
+            resp.headers["Cache-Control"] = (
+                "public, max-age=3600"
+                if row.visibility == VISIBILITY_PUBLIC
+                else "private, no-store"
+            )
             return resp
 
         import os as _os
@@ -682,8 +686,8 @@ async def download_bundle(
                 raw_path = raw_tmp.name
                 raw_tmp.close()
                 try:
-
                     from typing import Any
+
                     async def _body_all(a: Any = adapter, r: Any = row):
                         async for chunk in a.download(key=r.storage_key, start=0, end=None):
                             yield chunk
