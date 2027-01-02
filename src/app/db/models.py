@@ -6,10 +6,13 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -169,3 +172,23 @@ class UploadCapability(Base):
     compression: Mapped[str] = mapped_column(String(16), default="none", nullable=False)
     archive_format: Mapped[str] = mapped_column(String(16), default="none", nullable=False)
     bundle_mode: Mapped[str | None] = mapped_column(String(16))
+
+
+class ApiRequestLog(Base):
+    __tablename__ = "api_request_logs"
+    __table_args__ = (
+        Index("ix_api_request_logs_application_id_created_at", "application_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    application_id: Mapped[str | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="SET NULL"), nullable=True
+    )
+    method: Mapped[str] = mapped_column(String(10))
+    path: Mapped[str] = mapped_column(String(500))
+    status_code: Mapped[int] = mapped_column(Integer)
+    latency_ms: Mapped[float] = mapped_column(Float)
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True, server_default=func.now()
+    )

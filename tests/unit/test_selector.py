@@ -28,14 +28,14 @@ async def db() -> AsyncIterator[AsyncSession]:
     async with session_factory() as session:
         await session.execute(
             text(
-                "TRUNCATE TABLE files, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE files, api_request_logs, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
             )
         )
         await session.commit()
         yield session
         await session.execute(
             text(
-                "TRUNCATE TABLE files, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE files, api_request_logs, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
             )
         )
         await session.commit()

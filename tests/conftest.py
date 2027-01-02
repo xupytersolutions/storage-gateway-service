@@ -29,7 +29,9 @@ _ = _models
 DATABASE_URL = os.environ["DATABASE_URL"]
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "a-strong-password-12plus"
-_TABLES = "files, api_keys, admin_sessions, applications, storage_providers, admins"
+_TABLES = (
+    "files, api_request_logs, api_keys, admin_sessions, applications, storage_providers, admins"
+)
 
 
 @pytest.fixture(scope="session", autouse=True)

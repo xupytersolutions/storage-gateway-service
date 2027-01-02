@@ -34,7 +34,7 @@ The default local port is `8011`. `make check` runs lint, format check, strict P
 - Admin providers: `/api/v1/admin/providers...`
 - Files (Bearer app key): `POST/GET /api/v1/files`, `POST /api/v1/files/upload-urls`, `POST /api/v1/files/download-bundle`, `GET/DELETE /api/v1/files/{id}`, `GET /api/v1/files/{id}/download` (`format=original|stored|zip`)
 - Public capability upload: `PUT /api/v1/uploads/{token}` (raw body, token is authorization)
-- Admin overview: `GET /api/v1/admin/overview`
+- Admin overview: `GET /api/v1/admin/overview` and `GET /api/v1/admin/overview/applications/{application_id}` (capacity plus request analytics over optional `from`/`to` UTC window)
 
 ## Conventions
 

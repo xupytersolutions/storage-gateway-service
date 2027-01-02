@@ -9,6 +9,7 @@ from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import register_middleware
 from app.core.rate_limit import limiter, rate_limit_exceeded_handler
+from app.core.request_logging import register_request_logging
 from app.core.security_headers import SecurityHeadersMiddleware
 
 
@@ -26,6 +27,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    register_request_logging(app)
     register_middleware(app)
     register_exception_handlers(app)
 

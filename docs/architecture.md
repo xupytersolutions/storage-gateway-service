@@ -11,7 +11,7 @@ FastAPI service with layered modules: router -> service -> repository/adapter.
   - `applications`: tenant applications and scoped API keys.
   - `providers`: DB-managed storage providers, encrypted secrets, health checks.
   - `files`: upload, transform, delivery, download, upload capabilities, cleanup, and provider adapters.
-  - `overview`: admin aggregate metrics.
+  - `overview`: admin aggregate capacity and request analytics (overview and per-application).
   - `health`: process liveness and database readiness service/router split.
 - `app/shared`: IDs, time, pagination, API envelope helpers.
 - `app/worker.py`: retention and upload-capability cleanup loop.

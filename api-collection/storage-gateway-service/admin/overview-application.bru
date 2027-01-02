@@ -1,0 +1,10 @@
+meta {
+  name: Admin Application Overview
+  type: http
+}
+
+get {
+  url: {{baseUrl}}{{apiPrefix}}/admin/overview/applications/{{appId}}?from=&to=
+  body: none
+  auth: none
+}

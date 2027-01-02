@@ -29,7 +29,7 @@ async def db_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     async with Session() as session:
         await session.execute(
             text(
-                "TRUNCATE TABLE files, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE files, api_request_logs, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
             )
         )
         await session.commit()
@@ -39,7 +39,7 @@ async def db_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         async with Session() as session:
             await session.execute(
                 text(
-                    "TRUNCATE TABLE files, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
+                    "TRUNCATE TABLE files, api_request_logs, api_keys, admin_sessions, applications, storage_providers, admins RESTART IDENTITY CASCADE"
                 )
             )
             await session.commit()

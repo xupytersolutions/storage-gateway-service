@@ -132,12 +132,20 @@ def test_refactored_upload_and_overview_paths(
     assert ov.status_code == 200, ov.text
     body = ov.json()
     assert set(body["data"].keys()) == {
+        "service",
+        "period",
         "totals",
         "by_provider",
         "by_application",
         "by_provider_total",
         "by_application_total",
     }
+    assert body["data"]["service"] == "storage-gateway-service"
+    assert set(body["data"]["period"].keys()) == {"from", "to"}
+    assert {"requests", "server_errors", "rate_limited", "error_rate"} <= set(
+        body["data"]["totals"].keys()
+    )
+    assert {"avg_latency_ms", "p95_latency_ms"} <= set(body["data"]["totals"].keys())
     assert body["data"]["totals"]["files"] >= 4
     assert body["meta"]["total"] == body["data"]["by_application_total"]
     assert body["data"]["by_provider_total"] >= 1
