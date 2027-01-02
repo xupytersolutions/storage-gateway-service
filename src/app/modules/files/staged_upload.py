@@ -21,6 +21,7 @@ from app.core.logging import logger
 from app.db.models import StorageProvider, UploadCapability
 from app.modules.files.common import validate_transform
 from app.modules.files.storage.factory import build_storage
+from app.modules.files.transform_compress import StoredBlob
 from app.modules.providers.service import mark_provider_health
 
 
@@ -48,19 +49,9 @@ def spool_upload_to_temp(source: IO[bytes], *, max_bytes: int) -> tuple[str, int
     return path, size, h.hexdigest()
 
 
-async def store_staged_upload(
-    db: AsyncSession,
-    *,
-    cap: UploadCapability,
-    provider: StorageProvider,
-    source: IO[bytes],
-) -> tuple[int, str, int, str, str]:
-    max_bytes = min(cap.max_size_bytes, settings.max_upload_size_mb * 1024 * 1024)
-    path, original_size, original_digest = await asyncio.to_thread(
-        spool_upload_to_temp, source, max_bytes=max_bytes
-    )
-    from app.modules.files.transform import prepare_stored_blob
-
+async def _prepare_staged_content(
+    cap: UploadCapability, path: str
+) -> tuple[str, str, str | None, str | None, str | None]:
     compression = getattr(cap, "compression", None) or COMPRESSION_NONE
     archive_format = getattr(cap, "archive_format", None) or ARCHIVE_NONE
     bundle_mode = getattr(cap, "bundle_mode", None)
@@ -69,8 +60,8 @@ async def store_staged_upload(
     )
     final_path = path
     final_compression = compression
-    archive_fmt = None
-    bmode = None
+    archive_fmt: str | None = None
+    bmode: str | None = None
     content_type = cap.staging_content_type
     filename = cap.filename or "file"
     if archive_format == ARCHIVE_ZIP and bundle_mode == ZIP_STORE_ARCHIVE:
@@ -99,14 +90,24 @@ async def store_staged_upload(
             "VALIDATION_ERROR",
             message="bundle_mode=each is not supported for one-time upload URLs; use multipart upload",
         )
+    return final_path, final_compression, archive_fmt, bmode, content_type
 
-    blob = await asyncio.to_thread(
-        prepare_stored_blob,
-        final_path,
-        compression=final_compression,
-        original_sha256=original_digest,
-        original_size=original_size,
-    )
+
+async def _upload_staged_blob(
+    db: AsyncSession,
+    *,
+    cap: UploadCapability,
+    provider: StorageProvider,
+    blob: StoredBlob,
+    path: str,
+    final_path: str,
+    content_type: str | None,
+    final_compression: str,
+    archive_fmt: str | None,
+    bmode: str | None,
+    original_size: int,
+    original_digest: str,
+) -> tuple[int, str, int, str, str]:
     try:
         adapter = build_storage(provider)
         with open(blob.path, "rb") as f:
@@ -126,7 +127,13 @@ async def store_staged_upload(
         cap.bundle_mode = bmode
         # store original_* on staging fields? reuse staging_sha256 as original; add no new cols on cap except compression/archive/bundle
         await db.flush()
-        return blob.stored_size, original_digest, original_size, original_digest, final_compression
+        return (
+            blob.stored_size,
+            original_digest,
+            original_size,
+            original_digest,
+            final_compression,
+        )
     except AppError:
         raise
     except Exception as e:
@@ -157,3 +164,47 @@ async def store_staged_upload(
             os.remove(path)
         except OSError:
             pass
+
+
+async def store_staged_upload(
+    db: AsyncSession,
+    *,
+    cap: UploadCapability,
+    provider: StorageProvider,
+    source: IO[bytes],
+) -> tuple[int, str, int, str, str]:
+    max_bytes = min(cap.max_size_bytes, settings.max_upload_size_mb * 1024 * 1024)
+    path, original_size, original_digest = await asyncio.to_thread(
+        spool_upload_to_temp, source, max_bytes=max_bytes
+    )
+    from app.modules.files.transform import prepare_stored_blob
+
+    (
+        final_path,
+        final_compression,
+        archive_fmt,
+        bmode,
+        content_type,
+    ) = await _prepare_staged_content(cap, path)
+
+    blob = await asyncio.to_thread(
+        prepare_stored_blob,
+        final_path,
+        compression=final_compression,
+        original_sha256=original_digest,
+        original_size=original_size,
+    )
+    return await _upload_staged_blob(
+        db,
+        cap=cap,
+        provider=provider,
+        blob=blob,
+        path=path,
+        final_path=final_path,
+        content_type=content_type,
+        final_compression=final_compression,
+        archive_fmt=archive_fmt,
+        bmode=bmode,
+        original_size=original_size,
+        original_digest=original_digest,
+    )

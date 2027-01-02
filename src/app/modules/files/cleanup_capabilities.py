@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,6 +47,34 @@ async def fail_upload_capability(
     cap.staging_size_bytes = None
     await db.commit()
     await delete_provider_object(stale_provider_id, stale_key)
+
+
+def _apply_cleanup_transition(cap: UploadCapability, now: datetime) -> bool:
+    if cap.expires_at <= now:
+        cap.status = UPLOAD_CAP_EXPIRED
+        cap.lease_owner = None
+        cap.lease_expires_at = None
+        cap.updated_at = now
+        cap.staging_storage_key = None
+        cap.staging_provider_id = None
+        cap.staging_provider_name = None
+        return True
+    if cap.lease_expires_at and cap.lease_expires_at <= now:
+        cap.status = UPLOAD_CAP_PENDING
+        cap.lease_owner = None
+        cap.lease_expires_at = None
+        cap.updated_at = now
+        cap.staging_storage_key = None
+        cap.staging_provider_id = None
+        cap.staging_provider_name = None
+        return True
+    if cap.status == "failed" and cap.staging_storage_key:
+        cap.staging_storage_key = None
+        cap.staging_provider_id = None
+        cap.staging_provider_name = None
+        cap.updated_at = now
+        return True
+    return False
 
 
 async def cleanup_upload_capabilities(db: AsyncSession) -> int:
@@ -93,29 +123,7 @@ async def cleanup_upload_capabilities(db: AsyncSession) -> int:
         )
         stale_provider_id = cap.staging_provider_id
         stale_key = cap.staging_storage_key
-        if cap.expires_at <= now:
-            cap.status = UPLOAD_CAP_EXPIRED
-            cap.lease_owner = None
-            cap.lease_expires_at = None
-            cap.updated_at = now
-            cap.staging_storage_key = None
-            cap.staging_provider_id = None
-            cap.staging_provider_name = None
-            count += 1
-        elif cap.lease_expires_at and cap.lease_expires_at <= now:
-            cap.status = UPLOAD_CAP_PENDING
-            cap.lease_owner = None
-            cap.lease_expires_at = None
-            cap.updated_at = now
-            cap.staging_storage_key = None
-            cap.staging_provider_id = None
-            cap.staging_provider_name = None
-            count += 1
-        elif cap.status == "failed" and stale_key:
-            cap.staging_storage_key = None
-            cap.staging_provider_id = None
-            cap.staging_provider_name = None
-            cap.updated_at = now
+        if _apply_cleanup_transition(cap, now):
             count += 1
         if should_clear_staging:
             provider = (

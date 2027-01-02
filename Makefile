@@ -25,11 +25,7 @@ test:
 	uv run pytest
 
 colint:
-	@if npx --yes --package=@xupytersolutions/colint@1.2.0 colint --version >/dev/null 2>&1; then \
-		npx --yes @xupytersolutions/colint@1.2.0 check --scope all --format text; \
-	else \
-		echo 'WARN: colint skipped (grant repo read access to @xupytersolutions/colint package for GITHUB_TOKEN)'; \
-	fi
+	npx --yes --package=@xupytersolutions/colint@1.2.1 colint check --scope all --format text
 
 check: lint format-check typecheck colint test
 

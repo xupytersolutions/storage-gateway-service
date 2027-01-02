@@ -52,6 +52,21 @@ async def prepare_compressed_zip(adapter: StorageAdapter, row: FileObject, compr
     return tmp_path
 
 
+async def _write_decompressed_row(
+    row: FileObject,
+    adapter: StorageAdapter,
+    compression: str,
+    raw_path: str,
+) -> None:
+    async def body_all() -> AsyncIterator[bytes]:
+        async for chunk in adapter.download(key=row.storage_key, start=0, end=None):
+            yield chunk
+
+    with open(raw_path, "wb") as raw_file:
+        async for chunk in iter_decompressed(body_all(), compression=compression):
+            raw_file.write(chunk)
+
+
 async def prepare_bundle_zip(
     db: AsyncSession,
     *,
@@ -90,18 +105,7 @@ async def prepare_bundle_zip(
                 raw_path = raw_tmp.name
                 raw_tmp.close()
                 try:
-
-                    async def body_all(
-                        adapter_arg: StorageAdapter = adapter, row_arg: FileObject = row
-                    ) -> AsyncIterator[bytes]:
-                        async for chunk in adapter_arg.download(
-                            key=row_arg.storage_key, start=0, end=None
-                        ):
-                            yield chunk
-
-                    with open(raw_path, "wb") as raw_file:
-                        async for chunk in iter_decompressed(body_all(), compression=compression):
-                            raw_file.write(chunk)
+                    await _write_decompressed_row(row, adapter, compression, raw_path)
                     archive.write(raw_path, arcname=arc)
                 finally:
                     try:

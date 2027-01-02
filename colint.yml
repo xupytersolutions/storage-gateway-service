@@ -16,9 +16,9 @@ ignore:
 rules:
   structure:
     max_file_lines: 250
-    max_functions: 40
-    max_function_lines: 160
-    max_nesting: 6
+    max_functions: 16
+    max_function_lines: 80
+    max_nesting: 5
   architecture:
     no_cycles: false
   config:
