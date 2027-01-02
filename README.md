@@ -18,6 +18,7 @@ Tenant-isolated file storage gateway for Xupyter applications. Provides app-scop
 ## Setup
 
 ```sh
+./scripts/setup-hooks.sh
 cp .env.example .env
 uv sync --all-groups
 make db-migrate

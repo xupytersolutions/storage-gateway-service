@@ -25,7 +25,7 @@ test:
 	uv run pytest
 
 colint:
-	npx --yes --package=@xupytersolutions/colint@1.2.1 colint check --scope all --format text
+	npx --yes --package=@xupytersolutions/colint@1.2.4 colint check --scope all --format text
 
 check: lint format-check typecheck colint test
 

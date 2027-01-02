@@ -1,0 +1,27 @@
+#!/usr/bin/env sh
+set -eu
+
+changed=$(git diff-tree -r --name-only --no-commit-id ORIG_HEAD HEAD 2>/dev/null || true)
+[ -n "$changed" ] || exit 0
+
+if printf '%s\n' "$changed" | grep -Eq '(^|/)(pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json)$'; then
+  if command -v pnpm >/dev/null 2>&1 && [ -f pnpm-lock.yaml ]; then
+    echo "githooks: pnpm lock/workspace changed, running pnpm install" >&2
+    pnpm install --frozen-lockfile || pnpm install
+  fi
+fi
+
+if printf '%s\n' "$changed" | grep -Eq '(^|/)(uv\.lock|pyproject\.toml)$'; then
+  if command -v uv >/dev/null 2>&1; then
+    if [ -f uv.lock ]; then
+      echo "githooks: uv lock changed, running uv sync" >&2
+      uv sync --frozen || uv sync
+    fi
+    for lock in apps/*/uv.lock; do
+      [ -f "$lock" ] || continue
+      dir=$(dirname "$lock")
+      echo "githooks: uv lock changed in $dir, running uv sync" >&2
+      (cd "$dir" && (uv sync --frozen || uv sync))
+    done
+  fi
+fi
