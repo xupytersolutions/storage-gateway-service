@@ -3,9 +3,11 @@ from datetime import timedelta
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.config import settings
 from app.core.constants import CSRF_COOKIE_NAME, CSRF_HEADER, SESSION_COOKIE_NAME
+from app.core.csrf import validate_admin_csrf
 from app.core.errors import AppError
+from app.core.logging import logger, user_id_ctx
 from app.core.security import hash_password, hash_token, new_token, verify_password
 from app.db.models import Admin, AdminSession
 from app.modules.auth.repository import (
@@ -79,10 +81,15 @@ async def logout(db: AsyncSession, request: Request) -> None:
     session = await get_session_by_hash(db, hash_token(token))
     if not session or session.revoked_at is not None or session.expires_at <= utc_now():
         raise AppError("UNAUTHORIZED")
-    header = request.headers.get(CSRF_HEADER)
-    cookie = request.cookies.get(CSRF_COOKIE_NAME)
-    if not header or not cookie or header != cookie or header != session.csrf_token:
-        raise AppError("CSRF_INVALID")
+    validate_admin_csrf(
+        method=request.method,
+        origin=request.headers.get("origin"),
+        request_scheme=request.url.scheme,
+        request_netloc=request.url.netloc,
+        csrf_cookie=request.cookies.get(CSRF_COOKIE_NAME),
+        csrf_header=request.headers.get(CSRF_HEADER),
+        session_csrf=session.csrf_token,
+    )
     session.revoked_at = utc_now()
     await db.commit()
 
@@ -95,12 +102,19 @@ async def current_admin(db: AsyncSession, request: Request) -> Admin:
     if not session or session.revoked_at is not None or session.expires_at <= utc_now():
         raise AppError("UNAUTHORIZED")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
-        header = request.headers.get(CSRF_HEADER)
-        cookie = request.cookies.get(CSRF_COOKIE_NAME)
-        if not header or not cookie or header != cookie or header != session.csrf_token:
-            raise AppError("CSRF_INVALID")
+        validate_admin_csrf(
+            method=request.method,
+            origin=request.headers.get("origin"),
+            request_scheme=request.url.scheme,
+            request_netloc=request.url.netloc,
+            csrf_cookie=request.cookies.get(CSRF_COOKIE_NAME),
+            csrf_header=request.headers.get(CSRF_HEADER),
+            session_csrf=session.csrf_token,
+        )
     admin = await get_admin(db, session.admin_id)
     if not admin or not admin.is_active:
         raise AppError("UNAUTHORIZED")
     request.state.admin_id = admin.id
+    user_id_ctx.set(admin.id)
+    logger.info("admin_authenticated", extra={"extra_fields": {"admin_id": admin.id}})
     return admin

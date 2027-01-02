@@ -1,0 +1,21 @@
+meta {
+  name: Create Application
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/applications
+  body: json
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name": "Tenant App",
+    "allow_public_files": false
+  }
+}

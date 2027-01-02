@@ -1,7 +1,7 @@
 import json
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import decrypt_secret, encrypt_secret
@@ -10,16 +10,51 @@ from app.core.logging import logger
 from app.db.models import StorageProvider
 from app.modules.providers.schemas import ProviderCreate, ProviderUpdate
 from app.shared.ids import new_id
+from app.shared.pagination import PageParams, sort_spec
 from app.shared.time import utc_now
 
 
-async def list_providers(db: AsyncSession) -> list[StorageProvider]:
-    res = await db.execute(
-        select(StorageProvider).order_by(
-            StorageProvider.priority.asc(), StorageProvider.created_at.asc()
-        )
+async def list_providers(
+    db: AsyncSession,
+    *,
+    page: PageParams,
+    provider_type: str | None = None,
+    enabled: bool | None = None,
+) -> tuple[list[StorageProvider], int]:
+    search = page.search
+    provider_type = provider_type or page.filters.get("type")
+    enabled_raw = page.filters.get("enabled")
+    if enabled is None and enabled_raw is not None:
+        enabled = enabled_raw.lower() in {"true", "1", "yes"}
+    stmt = select(StorageProvider)
+    count_stmt = select(func.count()).select_from(StorageProvider)
+    if search:
+        pattern = f"%{search.strip()}%"
+        condition = StorageProvider.name.ilike(pattern)
+        stmt = stmt.where(condition)
+        count_stmt = count_stmt.where(condition)
+    if provider_type:
+        stmt = stmt.where(StorageProvider.type == provider_type)
+        count_stmt = count_stmt.where(StorageProvider.type == provider_type)
+    if enabled is not None:
+        stmt = stmt.where(StorageProvider.enabled == enabled)
+        count_stmt = count_stmt.where(StorageProvider.enabled == enabled)
+    total = int(await db.scalar(count_stmt) or 0)
+    columns = {
+        "priority": StorageProvider.priority,
+        "name": StorageProvider.name,
+        "type": StorageProvider.type,
+        "enabled": StorageProvider.enabled,
+        "created_at": StorageProvider.created_at,
+        "updated_at": StorageProvider.updated_at,
+    }
+    field, descending = sort_spec(
+        page, default="priority", allowed=set(columns), default_desc=False
     )
-    return list(res.scalars().all())
+    column = columns.get(field, StorageProvider.priority)
+    ordering = column.desc() if descending else column.asc()
+    res = await db.execute(stmt.order_by(ordering).offset(page.skip).limit(page.limit))
+    return list(res.scalars().all()), total
 
 
 async def get_provider(db: AsyncSession, provider_id: str) -> StorageProvider:

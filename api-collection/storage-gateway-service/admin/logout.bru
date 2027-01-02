@@ -1,0 +1,14 @@
+meta {
+  name: Admin Logout
+  type: http
+}
+
+post {
+  url: {{baseUrl}}{{apiPrefix}}/admin/logout
+  body: none
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}

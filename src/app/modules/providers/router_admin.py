@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import StorageProvider
@@ -13,8 +15,10 @@ from app.modules.providers.service import (
     update_provider,
 )
 from app.shared.envelope import envelope
+from app.shared.pagination import PageParams, page_params
 
 router = APIRouter(prefix="/admin/providers", tags=["admin-providers"])
+Page = Annotated[PageParams, Depends(page_params)]
 
 
 def _out(p: "StorageProvider") -> ProviderOut:
@@ -35,11 +39,20 @@ def _out(p: "StorageProvider") -> ProviderOut:
 @router.get("")
 async def get_providers(
     request: Request,
+    page: Page,
+    type: str | None = Query(default=None),
+    enabled: bool | None = Query(default=None),
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     await current_admin(db, request)
-    items = await list_providers(db)
-    return envelope(request, [_out(p) for p in items], total=len(items))
+    items, total = await list_providers(db, page=page, provider_type=type, enabled=enabled)
+    return envelope(
+        request,
+        [_out(p) for p in items],
+        total=total,
+        skip=page.skip,
+        limit=page.limit,
+    )
 
 
 @router.post("", status_code=201)

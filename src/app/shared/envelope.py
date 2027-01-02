@@ -10,6 +10,9 @@ class Meta(BaseModel):
     request_id: str = Field(
         default="", validation_alias="requestId", serialization_alias="requestId"
     )
+    correlation_id: str = Field(
+        default="", validation_alias="correlationId", serialization_alias="correlationId"
+    )
     total: int | None = None
     skip: int | None = None
     limit: int | None = None
@@ -17,6 +20,11 @@ class Meta(BaseModel):
 
 def request_id(request: Request) -> str:
     value = getattr(request.state, "request_id", "")
+    return value if isinstance(value, str) else ""
+
+
+def correlation_id(request: Request) -> str:
+    value = getattr(request.state, "correlation_id", "")
     return value if isinstance(value, str) else ""
 
 
@@ -28,8 +36,12 @@ def envelope(
     total: int | None = None,
     skip: int | None = None,
     limit: int | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
-    meta: dict[str, object] = {"requestId": request_id(request)}
+    meta: dict[str, object] = {
+        "requestId": request_id(request),
+        "correlationId": correlation_id(request),
+    }
     if total is not None:
         meta["total"] = total
     if skip is not None:
@@ -39,4 +51,5 @@ def envelope(
     return JSONResponse(
         status_code=status_code,
         content=jsonable_encoder({"data": data, "meta": meta}, by_alias=True),
+        headers=headers,
     )

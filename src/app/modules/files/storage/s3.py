@@ -7,7 +7,17 @@ from typing import Any
 
 from boto3.session import Session  # type: ignore[reportMissingTypeStubs]
 
+from app.core.logging import correlation_id_ctx, request_id_ctx
 from app.modules.files.storage.base import StorageError
+
+
+def _inject_correlation_headers(request: Any, **_: Any) -> None:
+    correlation_id = correlation_id_ctx.get()
+    if correlation_id:
+        request.headers["X-Correlation-ID"] = correlation_id
+    request_id = request_id_ctx.get()
+    if request_id:
+        request.headers["X-Request-ID"] = request_id
 
 
 class S3Storage:
@@ -31,6 +41,7 @@ class S3Storage:
         )
         self.bucket = bucket
         self.client: Any = session.client("s3", endpoint_url=endpoint_url or None)
+        self.client.meta.events.register("before-send.s3.*", _inject_correlation_headers)
 
     async def upload(
         self, *, key: str, source: Any, content_type: str | None, size_bytes: int

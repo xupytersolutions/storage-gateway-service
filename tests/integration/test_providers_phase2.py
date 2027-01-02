@@ -135,7 +135,9 @@ def test_upload_no_auto_switch_returns_503(admin_client: tuple[TestClient, dict[
         data={"auto_switch": "false"},
     )
     assert up.status_code == 503
-    assert up.json()["data"]["errors"][0]["code"] == "PROVIDER_UNAVAILABLE"
+    error = up.json()["data"]["errors"][0]
+    assert error["code"] == "PROVIDER_UNAVAILABLE"
+    assert "/proc/nope" not in str(error)
 
 
 def test_quota_and_file_too_large(admin_client: tuple[TestClient, dict[str, str]]) -> None:

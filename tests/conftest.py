@@ -13,7 +13,7 @@ os.environ.setdefault("APP_ENV", "test")
 
 import pytest
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -29,7 +29,9 @@ _ = _models
 DATABASE_URL = os.environ["DATABASE_URL"]
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "a-strong-password-12plus"
-_TABLES = "files, api_keys, admin_sessions, applications, storage_providers, admins"
+_TABLES = (
+    "files, api_request_logs, api_keys, admin_sessions, applications, storage_providers, admins"
+)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -36,7 +36,17 @@ class AppError(Exception):
         super().__init__(self.message)
 
 
+def _meta(request: Request) -> dict[str, object]:
+    request_id = getattr(request.state, "request_id", "")
+    correlation_id = getattr(request.state, "correlation_id", "")
+    return {
+        "requestId": request_id if isinstance(request_id, str) else "",
+        "correlationId": correlation_id if isinstance(correlation_id, str) else "",
+    }
+
+
 def error_content(
+    request: Request,
     code: str,
     message: str,
     status: str,
@@ -46,12 +56,8 @@ def error_content(
     return {
         "data": {"errors": [jsonable_encoder(item) for item in items]},
         "status": status,
+        "meta": _meta(request),
     }
-
-
-def _request_id(request: Request) -> str:
-    value = getattr(request.state, "request_id", "")
-    return value if isinstance(value, str) else ""
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -59,7 +65,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
-            content=error_content(exc.code, exc.message, exc.status, exc.errors),
+            content=error_content(request, exc.code, exc.message, exc.status, exc.errors),
         )
 
     @app.exception_handler(RequestValidationError)
@@ -77,7 +83,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=422,
             content=error_content(
-                "VALIDATION_ERROR", "Validation failed", "validation_error", errors
+                request, "VALIDATION_ERROR", "Validation failed", "validation_error", errors
             ),
         )
 
@@ -86,18 +92,25 @@ def register_exception_handlers(app: FastAPI) -> None:
         code = HTTP_STATUS_ERROR_CODES.get(exc.status_code, "INTERNAL_ERROR")
         spec = ERROR_REGISTRY[code]
         return JSONResponse(
-            status_code=exc.status_code, content=error_content(code, spec.message, spec.status)
+            status_code=exc.status_code,
+            content=error_content(request, code, spec.message, spec.status),
         )
 
     @app.exception_handler(Exception)
     async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
         logger.exception(
-            "unhandled_error method=%s path=%s request_id=%s",
-            request.method,
-            request.url.path,
-            _request_id(request),
+            "unhandled_error",
+            extra={
+                "extra_fields": {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "request_id": getattr(request.state, "request_id", ""),
+                }
+            },
         )
         return JSONResponse(
             status_code=500,
-            content=error_content("INTERNAL_ERROR", "Internal server error", "internal_error"),
+            content=error_content(
+                request, "INTERNAL_ERROR", "Internal server error", "internal_error"
+            ),
         )

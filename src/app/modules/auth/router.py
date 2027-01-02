@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.constants import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
 from app.db.session import get_db_session
 from app.modules.auth.schemas import AdminOut, BootstrapRequest, LoginRequest
@@ -13,7 +14,6 @@ router = APIRouter(prefix="/admin", tags=["admin-auth"])
 @router.post("/bootstrap")
 async def bootstrap_admin(
     request: Request,
-    response: Response,
     payload: BootstrapRequest,
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
     x_bootstrap_token: str | None = Header(default=None, alias="X-Bootstrap-Token"),
@@ -26,9 +26,6 @@ async def bootstrap_admin(
         AdminOut(id=admin.id, email=admin.email, is_active=admin.is_active),
         status_code=201,
     )
-    from app.core.config import settings
-    from app.core.constants import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
-
     resp.set_cookie(
         SESSION_COOKIE_NAME,
         token,
@@ -53,7 +50,6 @@ async def bootstrap_admin(
 @router.post("/login")
 async def login_admin(
     request: Request,
-    response: Response,
     payload: LoginRequest,
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
@@ -61,9 +57,6 @@ async def login_admin(
         db, email=str(payload.email), password=payload.password
     )
     resp = envelope(request, AdminOut(id=admin.id, email=admin.email, is_active=admin.is_active))
-    from app.core.config import settings
-    from app.core.constants import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
-
     resp.set_cookie(
         SESSION_COOKIE_NAME,
         token,
@@ -88,7 +81,6 @@ async def login_admin(
 @router.post("/logout")
 async def logout_admin(
     request: Request,
-    response: Response,
     db: AsyncSession = Depends(get_db_session),  # noqa: B008
 ):
     await logout(db, request)

@@ -46,5 +46,6 @@ ERROR_REGISTRY: dict[str, ErrorSpec] = {
     "UPLOAD_SIZE_MISMATCH": ErrorSpec("Upload size is not allowed", 413, "payload_too_large"),
     "NOT_FOUND": ErrorSpec("Resource not found", 404, "not_found"),
     "METHOD_NOT_ALLOWED": ErrorSpec("Method not allowed", 405, "method_not_allowed"),
+    "RATE_LIMITED": ErrorSpec("Too many requests", 429, "too_many_requests"),
     "INTERNAL_ERROR": ErrorSpec("Internal server error", 500, "internal_error"),
 }
